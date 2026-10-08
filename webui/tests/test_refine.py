@@ -15,29 +15,28 @@ project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 sys.path.insert(0, project_root)
 
 
-try:
-    import torch
-    console.print(Panel(
-        f"[bold blue]PyTorch version:[/bold blue] {torch.__version__}\n[bold green]CUDA available:[/bold green] {torch.cuda.is_available()}",
-        title="[bold]PyTorch Check[/bold]",
-        border_style="blue"
-    ))
-    if not torch.cuda.is_available():
-        console.print("\n[red][X] CUDA is NOT available in this environment[/red]")
-        console.print("[yellow]To install CUDA version of PyTorch, run:[/yellow]")
-        console.print("  pip uninstall torch torchvision torchaudio")
-        console.print("  pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124")
-        sys.exit(1)
-    console.print(f"[cyan]CUDA device count:[/cyan] {torch.cuda.device_count()}")
-    for i in range(torch.cuda.device_count()):
-        console.print(f"[dim]Device {i}:[/dim] {torch.cuda.get_device_name(i)}")
-except ImportError:
-    console.print("[red][X] Failed to import torch[/red]")
-    sys.exit(1)
-
-from core.llm_refiner import get_refiner
-
 def test_refiner():
+    try:
+        import torch
+        console.print(Panel(
+            f"[bold blue]PyTorch version:[/bold blue] {torch.__version__}\n[bold green]CUDA available:[/bold green] {torch.cuda.is_available()}",
+            title="[bold]PyTorch Check[/bold]",
+            border_style="blue"
+        ))
+        if not torch.cuda.is_available():
+            console.print("\n[red][X] CUDA is NOT available in this environment[/red]")
+            console.print("[yellow]To install CUDA version of PyTorch, run:[/yellow]")
+            console.print("  pip uninstall torch torchvision torchaudio")
+            console.print("  pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124")
+            return False
+        console.print(f"[cyan]CUDA device count:[/cyan] {torch.cuda.device_count()}")
+        for i in range(torch.cuda.device_count()):
+            console.print(f"[dim]Device {i}:[/dim] {torch.cuda.get_device_name(i)}")
+    except ImportError:
+        console.print("[red][X] Failed to import torch[/red]")
+        return False
+
+    from core.llm_refiner import get_refiner
     console.print(Panel(
         "[bold cyan]Testing LLM Refiner[/bold cyan]",
         title="[bold]REAA Test[/bold]",

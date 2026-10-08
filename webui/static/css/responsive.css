@@ -1,130 +1,246 @@
+/* 1. Global Viewport & Container Containment */
+html, body {
+    overflow-x: clip !important;
+    max-width: 100vw !important;
+    width: 100% !important;
+    -webkit-text-size-adjust: 100%;
+    font-family: 'Google Sans Thai', 'Noto Sans Thai', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
 
+body, button, input, select, textarea, p, span, h1, h2, h3, h4, h5, h6 {
+    font-family: 'Google Sans Thai', 'Noto Sans Thai', 'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
 
+*, *::before, *::after {
+    box-sizing: border-box;
+}
 
-@media (max-width: 640px) {
+/* Prevent flex and grid children from overflowing parent widths */
+.flex > *,
+.grid > *,
+.flex-1,
+.flex-col > *,
+.col-span-1,
+.col-span-2,
+.col-span-3,
+.col-span-4,
+.col-span-12 {
+    min-width: 0;
+}
+
+/* 2. Typographic Word-Wrapping & Text Overflow Defense (ตัวหนังสือตกขึ้นบรรทัดใหม่) */
+p, span, label, a, li, blockquote, dt, dd, th, td {
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+    text-wrap: balance;
+}
+
+/* Make headers and cards wrap onto new lines rather than cutting off */
+.text-break-word,
+.ui-line-wrap {
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
+    word-break: break-word !important;
+}
+
+/* Technical, Hash, Address, and Monospace Tokens: Wrap cleanly on boundary into new UI line */
+code, 
+pre, 
+.font-mono, 
+.technical-token,
+.job-id,
+.file-path,
+.memory-addr,
+.hex-dump {
+    overflow-wrap: anywhere !important;
+    word-break: break-word;
+}
+
+/* Preformatted code blocks should preserve formatting while allowing internal scroll without breaking container */
+pre {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* Chat Bubbles responsive constraints */
+.chat-bubble-user,
+.chat-bubble-assistant {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow-wrap: break-word !important;
+    word-break: break-word !important;
+}
+
+/* 3. Mobile Sidebar Drawer & Backdrop System */
+#sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(3, 7, 18, 0.75);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: 45;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    display: none;
+}
+
+#sidebar-backdrop.active {
+    display: block !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+}
+
+/* Left Sidebar Drawer (< 1024px) */
+@media (max-width: 1023px) {
+    #sidebar-panel {
+        position: fixed !important;
+        top: 0 !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        z-index: 50 !important;
+        width: 320px !important;
+        max-width: 85vw !important;
+        transform: translateX(-100%);
+        transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8) !important;
+    }
+
+    #sidebar-panel.sidebar-open {
+        transform: translateX(0) !important;
+    }
+}
+
+/* Right Sidebar Drawer (< 1280px) */
+@media (max-width: 1279px) {
+    #right-sidebar-panel {
+        position: fixed !important;
+        top: 0 !important;
+        bottom: 0 !important;
+        right: 0 !important;
+        z-index: 50 !important;
+        width: 340px !important;
+        max-width: 88vw !important;
+        transform: translateX(100%);
+        transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        box-shadow: -10px 0 30px rgba(0, 0, 0, 0.8) !important;
+        display: flex !important;
+    }
+
+    #right-sidebar-panel.sidebar-open {
+        transform: translateX(0) !important;
+    }
+}
+
+@media (min-width: 1280px) {
+    #right-sidebar-panel {
+        position: relative !important;
+        transform: none !important;
+        box-shadow: none !important;
+    }
+}
+
+/* 4. Small Tablet and Mobile Specific Breakpoints (≤ 768px) */
+@media (max-width: 768px) {
     .container {
-        padding: 1rem;
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
     }
-    
-    .grid-cols-2,
-    .grid-cols-4 {
-        grid-template-columns: 1fr;
-    }
-    
-    .flex-wrap {
-        flex-direction: column;
-    }
-    
-    .gap-4 {
-        gap: 1rem;
-    }
-    
-    .text-xl {
-        font-size: 1.25rem;
-    }
-    
-    .text-2xl {
-        font-size: 1.5rem;
-    }
-    
-    
-    #terminal-container {
-        height: 200px;
-    }
-    
-    
-    #cf-graph-container svg,
-    #ie-graph-container svg {
-        min-height: 300px;
-    }
-    
-    
-    .overflow-y-auto {
-        max-height: 200px;
-    }
-}
 
-
-@media (min-width: 641px) and (max-width: 1024px) {
-    .grid-cols-4 {
-        grid-template-columns: repeat(2, 1fr);
+    /* Primary touch targets for mobile usability (min 44px) */
+    .touch-target,
+    .btn-action,
+    #analyze-btn,
+    #load-job-btn {
+        min-height: 44px;
     }
-    
-    .grid-cols-2 {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
 
-
-@media (min-width: 1025px) {
-    .container {
-        max-width: 1400px;
-        margin: 0 auto;
-    }
-}
-
-
-@media (max-width: 640px) {
-    .hide-mobile {
-        display: none;
-    }
-}
-
-
-@media (min-width: 641px) {
-    .show-mobile-only {
-        display: none;
-    }
-}
-
-
-@media (max-width: 640px) {
-    body {
-        font-size: 14px;
-    }
-    
+    /* Headings scaling for mobile screens */
     h1 {
-        font-size: 1.5rem;
+        font-size: 1.35rem !important;
+        line-height: 1.25 !important;
     }
-    
+
     h2 {
-        font-size: 1.25rem;
+        font-size: 1.15rem !important;
+        line-height: 1.3 !important;
     }
-    
+
     h3 {
-        font-size: 1.1rem;
+        font-size: 1.02rem !important;
+        line-height: 1.35 !important;
     }
-}
 
-
-@media (max-width: 640px) {
-    button {
-        min-height: 44px;
-        padding: 0.75rem 1rem;
-    }
-    
+    /* Input scaling: 16px prevents iOS browser auto-zoom on input focus */
     input[type="text"],
-    input[type="file"],
-    select {
-        min-height: 44px;
-        padding: 0.75rem;
+    input[type="password"],
+    select,
+    textarea {
+        font-size: 16px !important;
     }
-}
 
-
-@media (max-width: 640px) {
-    .overflow-y-auto {
+    /* Smooth touch scrolling */
+    .overflow-y-auto,
+    .overflow-x-auto {
         -webkit-overflow-scrolling: touch;
     }
-}
 
-
-@media (max-width: 640px) and (orientation: landscape) {
-    #terminal-container {
-        height: 150px;
-    }
-    
-    .max-h-96 {
-        max-height: 200px;
+    /* Chat textarea responsive padding */
+    #chat-form textarea {
+        font-size: 14px;
+        padding: 0.75rem 3.5rem 0.75rem 0.75rem !important;
     }
 }
+
+/* 5. Compact Screen Breakpoint (≤ 480px, e.g. iPhone SE, mini) */
+@media (max-width: 480px) {
+    .liquid-glass-card {
+        padding: 0.875rem !important;
+        border-radius: 12px !important;
+    }
+
+    /* Single column stacking for grids */
+    .grid {
+        grid-template-columns: 1fr !important;
+    }
+
+    /* Nav actions wrapping */
+    .nav-actions {
+        flex-wrap: wrap !important;
+        gap: 0.5rem !important;
+    }
+
+    .nav-actions button,
+    .nav-actions a {
+        padding: 0.35rem 0.6rem !important;
+        font-size: 0.75rem !important;
+    }
+}
+
+/* Utilities for responsive visibility */
+.hide-mobile {
+    display: inherit;
+}
+
+.show-mobile-only {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .hide-mobile {
+        display: none !important;
+    }
+
+    .show-mobile-only {
+        display: block !important;
+    }
+}
+

@@ -117,8 +117,7 @@ class GraphVisualization {
                 minTemp: 1.0
             },
             minZoom: 0.1,
-            maxZoom: 3,
-            wheelSensitivity: 0.2
+            maxZoom: 3
         });
         
         this.cy.on('tap', 'node', (evt) => this.onNodeTap(evt));

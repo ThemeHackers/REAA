@@ -1,7 +1,14 @@
 
+import os
+import sys
 import unittest
 import datetime
-from models import db, User, Job, ChatHistory, SecurityReport, CollaborationSession, Session
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    from models import db, User, Job, ChatHistory, SecurityReport, CollaborationSession, Session
+except ImportError:
+    from webui.models import db, User, Job, ChatHistory, SecurityReport, CollaborationSession, Session
 
 
 class TestJobModel(unittest.TestCase):

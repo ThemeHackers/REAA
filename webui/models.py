@@ -1,9 +1,13 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 import uuid
 
 db = SQLAlchemy()
+
+def utc_now():
+    """Return timezone-aware current UTC time."""
+    return datetime.now(timezone.utc)
 
 class User(db.Model):
     __tablename__ = 'users'
@@ -12,7 +16,7 @@ class User(db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False, index=True)
     email = db.Column(db.String(120), unique=True, nullable=True, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utc_now)
     last_login = db.Column(db.DateTime)
     is_active = db.Column(db.Boolean, default=True)
     role = db.Column(db.String(20), default='user')
@@ -21,7 +25,11 @@ class User(db.Model):
     sessions = db.relationship('Session', backref='user', lazy='dynamic')
     
     def set_password(self, password):
-        self.password_hash = generate_password_hash(password)
+        """Hash password using strong PBKDF2 with 600k iterations or werkzeug default."""
+        try:
+            self.password_hash = generate_password_hash(password, method='pbkdf2:sha256:600000')
+        except Exception:
+            self.password_hash = generate_password_hash(password)
     
     def check_password(self, password):
         return check_password_hash(self.password_hash, password)
@@ -47,7 +55,7 @@ class Job(db.Model):
     status = db.Column(db.String(50), default='pending')
     priority = db.Column(db.Integer, default=5)
     file_size = db.Column(db.BigInteger)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    created_at = db.Column(db.DateTime, default=utc_now, index=True)
     started_at = db.Column(db.DateTime)
     completed_at = db.Column(db.DateTime)
     error_message = db.Column(db.Text)
@@ -80,7 +88,7 @@ class ChatHistory(db.Model):
     job_id = db.Column(db.String(36), db.ForeignKey('jobs.id'), nullable=False)
     role = db.Column(db.String(20), nullable=False)
     content = db.Column(db.Text, nullable=False)
-    timestamp = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+    timestamp = db.Column(db.DateTime, default=utc_now, index=True)
     
     def to_dict(self):
         return {
@@ -98,7 +106,7 @@ class SecurityReport(db.Model):
     job_id = db.Column(db.String(36), db.ForeignKey('jobs.id'), nullable=False)
     report_type = db.Column(db.String(50))
     findings = db.Column(db.JSON)
-    generated_at = db.Column(db.DateTime, default=datetime.utcnow)
+    generated_at = db.Column(db.DateTime, default=utc_now)
     
     def to_dict(self):
         return {
@@ -116,8 +124,8 @@ class CollaborationSession(db.Model):
     job_id = db.Column(db.String(36), db.ForeignKey('jobs.id'), nullable=False)
     user_id = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
     socket_id = db.Column(db.String(100))
-    joined_at = db.Column(db.DateTime, default=datetime.utcnow)
-    last_active = db.Column(db.DateTime, default=datetime.utcnow)
+    joined_at = db.Column(db.DateTime, default=utc_now)
+    last_active = db.Column(db.DateTime, default=utc_now)
     cursor_position = db.Column(db.JSON) 
     
     def to_dict(self):
@@ -136,7 +144,7 @@ class Session(db.Model):
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
     token_hash = db.Column(db.String(255), nullable=False)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utc_now)
     expires_at = db.Column(db.DateTime, nullable=False)
     is_active = db.Column(db.Boolean, default=True)
     

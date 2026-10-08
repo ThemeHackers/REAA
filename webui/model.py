@@ -9,10 +9,10 @@ class ModelManager:
 
     def __init__(self):
         self.client = OpenAI(
-            base_url=os.getenv("API_BASE", "http://localhost:11434/v1"),
-            api_key=os.getenv("API_KEY", "ollama")
+            base_url=os.getenv("API_BASE", "http://localhost:1234/v1"),
+            api_key=os.getenv("API_KEY", "lm-studio")
         )
-        self.model = os.getenv("MODEL_NAME", "llama3.2:3b")
+        self.model = os.getenv("MODEL_NAME", "google/gemma-4-e4b")
         self.models_dir = os.path.join(os.path.dirname(__file__), "models")
 
         if not os.path.exists(self.models_dir):
@@ -20,7 +20,6 @@ class ModelManager:
 
         self.current_config = self.load_model_config()
 
-       
         from webui.active_re_agent import get_active_re_agent
         from webui.orchestrator_agent import get_orchestrator_agent
         from webui.report_agent import get_report_agent
@@ -43,11 +42,11 @@ class ModelManager:
                 pass
 
         return {
-            "current_model": os.getenv("MODEL_NAME", "llama3.2:3b"),
-            "api_base": os.getenv("API_BASE", "http://localhost:11434/v1"),
-            "api_key": os.getenv("API_KEY", "ollama"),
-            "default_temperature": float(os.getenv("OLLAMA_TEMPERATURE", "0.7")),
-            "default_max_tokens": int(os.getenv("OLLAMA_MAX_TOKENS", "4096"))
+            "current_model": os.getenv("MODEL_NAME", "google/gemma-4-e4b"),
+            "api_base": os.getenv("API_BASE", "http://localhost:1234/v1"),
+            "api_key": os.getenv("API_KEY", "lm-studio"),
+            "default_temperature": float(os.getenv("LMSTUDIO_TEMPERATURE", "0.7")),
+            "default_max_tokens": int(os.getenv("LMSTUDIO_MAX_TOKENS", "4096"))
         }
     
     def save_model_config(self, config: Dict[str, Any]):
@@ -58,23 +57,50 @@ class ModelManager:
         self.current_config = config
     
     def get_available_models(self) -> List[Dict[str, Any]]:
-        """Get list of available models (deprecated - uses single model from env)"""
-        return []
+        """Get list of available models from LM Studio or configured defaults"""
+        try:
+            models_resp = self.client.models.list()
+            models = []
+            for m in models_resp.data:
+                models.append({
+                    "name": m.id,
+                    "description": f"LM Studio model: {m.id}",
+                    "size": "Local",
+                    "vram": "Managed by LM Studio"
+                })
+            if models:
+                return models
+        except Exception:
+            pass
+        return [
+            {
+                "name": self.model,
+                "description": f"Active LM Studio model: {self.model}",
+                "size": "Local",
+                "vram": "~4.97 GiB"
+            },
+            {
+                "name": "mradermacher/llm4decompile-9b-v2-GGUF",
+                "description": "LM Studio Decompiler Refiner",
+                "size": "GGUF",
+                "vram": "Offloaded"
+            }
+        ]
     
     def get_current_model(self) -> str:
         """Get current active model name"""
         return self.current_config.get("current_model", self.model)
     
     def set_model(self, model_name: str) -> bool:
-        """Set the current model (deprecated - use env var MODEL_NAME instead)"""
+        """Set the current model and reconfigure OpenAI client"""
         try:
             self.model = model_name
             self.current_config["current_model"] = model_name
             self.save_model_config(self.current_config)
 
             self.client = OpenAI(
-                base_url=self.current_config.get("api_base", "http://localhost:11434/v1"),
-                api_key=self.current_config.get("api_key", "ollama")
+                base_url=self.current_config.get("api_base", "http://localhost:1234/v1"),
+                api_key=self.current_config.get("api_key", "lm-studio")
             )
 
             return True
@@ -124,8 +150,8 @@ class ModelManager:
             self.save_model_config(self.current_config)
         
             self.client = OpenAI(
-                base_url=self.current_config.get("api_base", "http://localhost:11434/v1"),
-                api_key=self.current_config.get("api_key", "ollama")
+                base_url=self.current_config.get("api_base", "http://localhost:1234/v1"),
+                api_key=self.current_config.get("api_key", "lm-studio")
             )
             
             return True

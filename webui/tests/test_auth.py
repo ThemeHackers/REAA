@@ -1,15 +1,23 @@
 
+import os
+import sys
 import unittest
 import jwt
 from datetime import datetime, timedelta
-from auth import AuthManager, token_required
-from models import db, User, Session
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+try:
+    from auth import AuthManager, token_required
+    from models import db, User, Session
+except ImportError:
+    from webui.auth import AuthManager, token_required
+    from webui.models import db, User, Session
 
 
 class TestAuthManager(unittest.TestCase):
     
     def setUp(self):
-        self.secret_key = 'test_secret_key_123'
+        self.secret_key = 'test_secret_key_1234567890_32bytes_long'
         self.auth_manager = AuthManager(secret_key=self.secret_key)
         self.test_user_id = 'test_user_123'
     

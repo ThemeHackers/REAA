@@ -1,0 +1,25 @@
+{
+  "name": "reaa",
+  "version": "2.0.0",
+  "description": "AI-powered Reverse Engineering Analysis Assistant combining Ghidra 12, Radare2, Active RE (Frida, angr, pwndbg), and local LLMs",
+  "main": "webui/app.py",
+  "scripts": {
+    "start": ".venv\\Scripts\\python webui/app.py",
+    "dev": ".venv\\Scripts\\python webui/app.py",
+    "cli": ".venv\\Scripts\\python cli/reaa.py",
+    "test": ".venv\\Scripts\\python -m unittest discover webui/tests"
+  },
+  "keywords": [
+    "reverse-engineering",
+    "ghidra",
+    "radare2",
+    "frida",
+    "angr",
+    "pwndbg",
+    "llm",
+    "security-analysis",
+    "malware-analysis"
+  ],
+  "author": "Themehackers",
+  "license": "Apache-2.0"
+}

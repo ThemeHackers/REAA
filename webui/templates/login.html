@@ -3,131 +3,274 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - REAA</title>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <title>REAA · Authentication Gateway</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Thai:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <script src="{{ url_for('static', filename='css/libs/tailwind.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/jquery.min.js') }}"></script>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/libs/atom-one-dark.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-glass.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
+    
+    <script type="speculationrules">
+    {
+      "prerender": [
+        {
+          "source": "list",
+          "urls": ["/"],
+          "eagerness": "moderate"
+        }
+      ]
+    }
+    </script>
+
     <style>
         body {
-            background: linear-gradient(135deg, #1e1b4b 0%, #0f172a 100%);
+            background-color: var(--color-canvas);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow-x: clip;
+        }
+
+        .auth-glow-orb {
+            position: fixed;
+            width: 450px;
+            height: 450px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(99, 102, 241, 0.22) 0%, rgba(6, 182, 212, 0.08) 50%, transparent 70%);
+            filter: blur(50px);
+            pointer-events: none;
+            z-index: 0;
+            animation: orb-float 8s ease-in-out infinite alternate;
+        }
+
+        @keyframes orb-float {
+            0% { transform: translate(-30px, -20px) scale(0.95); }
+            100% { transform: translate(30px, 20px) scale(1.05); }
+        }
+
+        .auth-card-wrap {
+            position: relative;
+            z-index: 10;
+            width: 100%;
+            max-width: 440px;
+            margin: 1.5rem;
+        }
+
+        .toggle-pwd-btn {
+            position: absolute;
+            right: 0.75rem;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 0.25rem;
+            transition: color var(--transition-fast);
+        }
+        .toggle-pwd-btn:hover {
+            color: var(--text-primary);
         }
     </style>
 </head>
-<body class="min-h-screen flex items-center justify-center">
-    <div class="bg-gray-900 border border-gray-700 rounded-xl p-8 max-w-md w-full mx-4 shadow-2xl">
-        <div class="text-center mb-8">
-            <div class="w-16 h-16 bg-indigo-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
-                </svg>
-            </div>
-            <h1 class="text-3xl font-bold text-white mb-2">REAA</h1>
-            <p class="text-gray-400">Reverse Engineering Analysis Assistant</p>
-        </div>
+<body>
+    <div class="auth-glow-orb"></div>
 
-        <div id="auth-container">
-            <div id="login-form">
-                <h2 class="text-xl font-semibold text-white mb-6">Login</h2>
-                <div class="space-y-4">
+    <div class="auth-card-wrap">
+        <div class="liquid-glass-card border border-white/10 shadow-2xl p-6 sm:p-8 backdrop-blur-2xl">
+            <!-- Header & Brand -->
+            <div class="text-center mb-8 flex flex-col items-center">
+                <div class="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center shrink-0 shadow-lg mb-3">
+                    <svg class="w-7 h-7 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z">
+                        </path>
+                    </svg>
+                </div>
+                <div class="flex items-center justify-center gap-2 mb-1">
+                    <h1 class="text-2xl font-bold tracking-tight text-white font-sans">REAA</h1>
+                </div>
+                <p class="text-xs text-gray-400 font-mono tracking-wide uppercase">Reverse Engineering Analysis Assistant</p>
+            </div>
+
+            <!-- Form Container -->
+            <div id="auth-container">
+                <!-- Login Section -->
+                <div id="login-form" class="space-y-4">
+                    <div class="pb-2 border-b border-white/5">
+                        <h2 class="text-base font-semibold text-white">Sign In to Workstation</h2>
+                    </div>
+
                     <div>
-                        <label class="block text-sm text-gray-300 mb-2">Username</label>
+                        <label for="login-username" class="block text-xs font-medium text-gray-300 mb-1.5">Username</label>
                         <input type="text" id="login-username" 
-                            class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 text-sm text-gray-200 focus:outline-none focus:border-indigo-500 transition"
-                            placeholder="Enter username">
+                            class="glass-input"
+                            placeholder="Enter username"
+                            autocomplete="username" required>
                     </div>
+
                     <div>
-                        <label class="block text-sm text-gray-300 mb-2">Password</label>
-                        <input type="password" id="login-password" 
-                            class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 text-sm text-gray-200 focus:outline-none focus:border-indigo-500 transition"
-                            placeholder="Enter password">
+                        <label for="login-password" class="block text-xs font-medium text-gray-300 mb-1.5">Password</label>
+                        <div class="relative">
+                            <input type="password" id="login-password" 
+                                class="glass-input pr-10"
+                                placeholder="Enter password"
+                                autocomplete="current-password" required>
+                            <button type="button" class="toggle-pwd-btn" onclick="togglePasswordVisibility('login-password', this)" title="Show/Hide Password">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
-                    <button id="login-submit-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-3 px-4 rounded-lg transition">
-                        Login
+
+                    <button id="login-submit-btn" class="glass-btn glass-btn-primary w-full mt-2 font-medium">
+                        Authenticate & Launch
                     </button>
-                    <div class="text-center text-sm text-gray-400">
-                        Don't have an account? <a href="#" id="show-register-link" class="text-indigo-400 hover:text-indigo-300">Register</a>
+
+                    <div class="text-center pt-2 text-xs text-gray-400">
+                        Need an account? 
+                        <a href="#" id="show-register-link" class="text-cyan-400 hover:text-cyan-300 font-medium transition">Register here</a>
                     </div>
                 </div>
-            </div>
 
-            <div id="register-form" class="hidden">
-                <h2 class="text-xl font-semibold text-white mb-6">Register</h2>
-                <div class="space-y-4">
+                <!-- Register Section -->
+                <div id="register-form" class="space-y-4 hidden">
+                    <div class="flex items-center justify-between pb-2 border-b border-white/5">
+                        <h2 class="text-base font-semibold text-white">Create Analyst Account</h2>
+                        <span class="text-xs text-cyan-400 font-mono">NEW USER</span>
+                    </div>
+
                     <div>
-                        <label class="block text-sm text-gray-300 mb-2">Username</label>
+                        <label for="register-username" class="block text-xs font-medium text-gray-300 mb-1.5">Username</label>
                         <input type="text" id="register-username" 
-                            class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 text-sm text-gray-200 focus:outline-none focus:border-indigo-500 transition"
-                            placeholder="Enter username">
+                            class="glass-input"
+                            placeholder="Alphanumeric, 3-50 chars"
+                            autocomplete="username">
                     </div>
+
                     <div>
-                        <label class="block text-sm text-gray-300 mb-2">Password</label>
-                        <input type="password" id="register-password" 
-                            class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 text-sm text-gray-200 focus:outline-none focus:border-indigo-500 transition"
-                            placeholder="Enter password">
+                        <label for="register-password" class="block text-xs font-medium text-gray-300 mb-1.5">Password</label>
+                        <div class="relative">
+                            <input type="password" id="register-password" 
+                                class="glass-input pr-10"
+                                placeholder="Minimum 8 characters"
+                                autocomplete="new-password">
+                            <button type="button" class="toggle-pwd-btn" onclick="togglePasswordVisibility('register-password', this)" title="Show/Hide Password">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                </svg>
+                            </button>
+                        </div>
                     </div>
+
                     <div>
-                        <label class="block text-sm text-gray-300 mb-2">Confirm Password</label>
+                        <label for="register-confirm-password" class="block text-xs font-medium text-gray-300 mb-1.5">Confirm Password</label>
                         <input type="password" id="register-confirm-password" 
-                            class="w-full bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 text-sm text-gray-200 focus:outline-none focus:border-indigo-500 transition"
-                            placeholder="Confirm password">
+                            class="glass-input"
+                            placeholder="Confirm password"
+                            autocomplete="new-password">
                     </div>
-                    <button id="register-submit-btn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-3 px-4 rounded-lg transition">
-                        Register
+
+                    <button id="register-submit-btn" class="glass-btn glass-btn-cyan w-full mt-2 font-medium">
+                        Create Account
                     </button>
-                    <div class="text-center text-sm text-gray-400">
-                        Already have an account? <a href="#" id="show-login-link" class="text-indigo-400 hover:text-indigo-300">Login</a>
+
+                    <div class="text-center pt-2 text-xs text-gray-400">
+                        Already registered? 
+                        <a href="#" id="show-login-link" class="text-cyan-400 hover:text-cyan-300 font-medium transition">Sign in here</a>
                     </div>
                 </div>
             </div>
         </div>
     </div>
 
-    <div id="toast-container" class="fixed top-4 right-4 z-50 space-y-2"></div>
+    <!-- Liquid Glass Toast Notifications -->
+    <div id="toast-container" class="fixed top-5 right-5 z-50 flex flex-col gap-2.5 max-w-sm"></div>
 
     <script>
+        function togglePasswordVisibility(inputId, btn) {
+            const input = document.getElementById(inputId);
+            if (input.type === 'password') {
+                input.type = 'text';
+                btn.style.color = '#38bdf8';
+            } else {
+                input.type = 'password';
+                btn.style.color = '';
+            }
+        }
+
         function showToast(message, type = 'info') {
+            const borderColors = {
+                'success': 'border-emerald-500/40 text-emerald-300 bg-emerald-950/60',
+                'error': 'border-rose-500/40 text-rose-300 bg-rose-950/60',
+                'warning': 'border-amber-500/40 text-amber-300 bg-amber-950/60',
+                'info': 'border-cyan-500/40 text-cyan-300 bg-slate-900/80'
+            };
+
+            const styling = borderColors[type] || borderColors['info'];
             const toast = $(`
-                <div class="px-4 py-3 rounded-lg shadow-lg flex items-center gap-2 animate-slide-in ${
-                    type === 'success' ? 'bg-green-600' :
-                    type === 'error' ? 'bg-red-600' :
-                    type === 'warning' ? 'bg-yellow-600' :
-                    'bg-blue-600'
-                } text-white">
-                    ${message}
+                <div class="liquid-glass-card ${styling} px-4 py-3 text-xs font-medium flex items-center gap-2.5 shadow-xl transition-all duration-300 transform translate-y-0 opacity-100">
+                    <span class="w-2 h-2 rounded-full ${type === 'success' ? 'bg-emerald-400 shadow-emerald-400/50 shadow' : type === 'error' ? 'bg-rose-400 shadow-rose-400/50 shadow' : 'bg-cyan-400 shadow-cyan-400/50 shadow'}"></span>
+                    <span class="flex-1">${message}</span>
                 </div>
             `);
             
             $('#toast-container').append(toast);
             
             setTimeout(() => {
-                toast.fadeOut(300, () => toast.remove());
-            }, 3000);
+                toast.fadeOut(250, () => toast.remove());
+            }, 3500);
         }
 
         $(document).ready(function() {
-       
             $('#show-register-link').on('click', function(e) {
                 e.preventDefault();
-                $('#login-form').addClass('hidden');
-                $('#register-form').removeClass('hidden');
+                $('#login-form').fadeOut(150, function() {
+                    $('#register-form').fadeIn(150);
+                });
             });
 
             $('#show-login-link').on('click', function(e) {
                 e.preventDefault();
-                $('#register-form').addClass('hidden');
-                $('#login-form').removeClass('hidden');
+                $('#register-form').fadeOut(150, function() {
+                    $('#login-form').fadeIn(150);
+                });
             });
 
-        
+            // Enter key trigger
+            $('#login-username, #login-password').on('keypress', function(e) {
+                if (e.which === 13) {
+                    $('#login-submit-btn').click();
+                }
+            });
+
+            $('#register-username, #register-password, #register-confirm-password').on('keypress', function(e) {
+                if (e.which === 13) {
+                    $('#register-submit-btn').click();
+                }
+            });
+
             $('#login-submit-btn').on('click', function() {
-                const username = $('#login-username').val();
+                const btn = $(this);
+                const username = $('#login-username').val().trim();
                 const password = $('#login-password').val();
                 
                 if (!username || !password) {
-                    showToast('Please enter username and password', 'warning');
+                    showToast('Please provide both username and password', 'warning');
+                    btn.attr('data-state', 'error');
+                    setTimeout(() => btn.removeAttr('data-state'), 600);
                     return;
                 }
+
+                btn.attr('data-state', 'loading').prop('disabled', true);
 
                 $.ajax({
                     url: '/api/auth/login',
@@ -135,33 +278,53 @@
                     contentType: 'application/json',
                     data: JSON.stringify({ username, password }),
                     success: function (data) {
+                        btn.removeAttr('data-state').attr('data-state', 'success');
                         localStorage.setItem('token', data.token);
-                        showToast('Login successful! Redirecting...', 'success');
+                        showToast('Authenticated successfully. Initializing workspace...', 'success');
                         setTimeout(() => {
                             window.location.href = '/';
-                        }, 1000);
+                        }, 750);
                     },
                     error: function (xhr) {
-                        showToast('Login failed: ' + (xhr.responseJSON?.error || 'Unknown error'), 'error');
+                        btn.removeAttr('data-state').attr('data-state', 'error').prop('disabled', false);
+                        const err = xhr.responseJSON?.error || 'Authentication rejected';
+                        showToast(err, 'error');
+                        setTimeout(() => btn.removeAttr('data-state'), 1000);
                     }
                 });
             });
 
-       
             $('#register-submit-btn').on('click', function() {
-                const username = $('#register-username').val();
+                const btn = $(this);
+                const username = $('#register-username').val().trim();
                 const password = $('#register-password').val();
                 const confirmPassword = $('#register-confirm-password').val();
                 
                 if (!username || !password) {
-                    showToast('Please enter username and password', 'warning');
+                    showToast('Username and password are required', 'warning');
+                    btn.attr('data-state', 'error');
+                    setTimeout(() => btn.removeAttr('data-state'), 600);
+                    return;
+                }
+
+                if (username.length < 3 || username.length > 50) {
+                    showToast('Username must be 3 to 50 characters', 'warning');
+                    return;
+                }
+
+                if (password.length < 8) {
+                    showToast('Password must be at least 8 characters for security', 'warning');
                     return;
                 }
 
                 if (password !== confirmPassword) {
                     showToast('Passwords do not match', 'error');
+                    btn.attr('data-state', 'error');
+                    setTimeout(() => btn.removeAttr('data-state'), 600);
                     return;
                 }
+
+                btn.attr('data-state', 'loading').prop('disabled', true);
 
                 $.ajax({
                     url: '/api/auth/register',
@@ -169,15 +332,25 @@
                     contentType: 'application/json',
                     data: JSON.stringify({ username, password }),
                     success: function (data) {
+                        btn.removeAttr('data-state').attr('data-state', 'success');
                         showToast('Registration successful! Please login.', 'success');
-                        $('#register-form').addClass('hidden');
-                        $('#login-form').removeClass('hidden');
-                        $('#register-username').val('');
-                        $('#register-password').val('');
-                        $('#register-confirm-password').val('');
+                        setTimeout(() => {
+                            btn.removeAttr('data-state').prop('disabled', false);
+                            $('#register-form').fadeOut(150, function() {
+                                $('#login-form').fadeIn(150);
+                            });
+                            $('#login-username').val(username);
+                            $('#login-password').val('').focus();
+                            $('#register-username').val('');
+                            $('#register-password').val('');
+                            $('#register-confirm-password').val('');
+                        }, 900);
                     },
                     error: function (xhr) {
-                        showToast('Registration failed: ' + (xhr.responseJSON?.error || 'Unknown error'), 'error');
+                        btn.removeAttr('data-state').attr('data-state', 'error').prop('disabled', false);
+                        const err = xhr.responseJSON?.error || 'Registration failed';
+                        showToast(err, 'error');
+                        setTimeout(() => btn.removeAttr('data-state'), 1000);
                     }
                 });
             });

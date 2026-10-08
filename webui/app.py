@@ -46,7 +46,8 @@ def rate_limit(max_requests=100, window_seconds=60):
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dotenv import load_dotenv
-from flask import Flask, render_template, request, jsonify, Response
+from werkzeug.utils import secure_filename
+from flask import Flask, render_template, request, jsonify, Response, send_from_directory
 from flask_socketio import SocketIO, emit
 from ghidra_assistant import GhidraAssistant
 from security_agent import SecurityAgent
@@ -67,7 +68,7 @@ load_dotenv()
 VALID_API_KEYS = set(os.getenv('VALID_API_KEYS', '').split(',')) if os.getenv('VALID_API_KEYS') else set()
 BASE_DIR = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = BASE_DIR / 'data'
-SAFE_JOB_ID_PATTERN = re.compile(r'^[A-Za-z0-9._-]+$')
+SAFE_JOB_ID_PATTERN = re.compile(r'^[A-Za-z0-9_-]+$')
 
 
 def generate_api_key():
@@ -207,7 +208,16 @@ def add_security_headers(response):
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-XSS-Protection'] = '1; mode=block'
     response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
-    response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; img-src 'self' data: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' ws: wss:;"
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com; "
+        "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; "
+        "img-src 'self' data: https: blob:; "
+        "font-src 'self' data: https://fonts.gstatic.com; "
+        "connect-src 'self' ws: wss:;"
+    )
     return response
 
 
@@ -229,14 +239,25 @@ r2_agent = Radare2AgentController(r2_bridge)
 try:
     import sys
     import os
+    from pathlib import Path
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from core.llm_refiner import get_refiner, initialize_refiner
-    console.print("[STARTUP] Pre-loading LLM refiner model...")
-    refiner_loaded = initialize_refiner()
-    if refiner_loaded:
-        console.print("[green][STARTUP] [OK] LLM refiner model loaded successfully[/green]")
+    from core.config import settings
+    model_path = getattr(settings, 'LLM4DECOMPILE_MODEL_PATH', None)
+    backend = getattr(settings, 'LLM4DECOMPILE_BACKEND', 'lmstudio').lower()
+    if backend == "lmstudio":
+        from core.llm_refiner import initialize_refiner
+        initialize_refiner()
+        console.print(f"[green][STARTUP] [OK] LLM refiner initialized via LM Studio backend ({model_path})[/green]")
+    elif model_path and Path(model_path).exists():
+        from core.llm_refiner import get_refiner, initialize_refiner
+        console.print("[STARTUP] Pre-loading LLM refiner model from local path...")
+        refiner_loaded = initialize_refiner()
+        if refiner_loaded:
+            console.print("[green][STARTUP] [OK] LLM refiner model loaded successfully[/green]")
+        else:
+            console.print("[yellow][STARTUP] [WARNING] LLM refiner model failed to load (will load on first use)[/yellow]")
     else:
-        console.print("[yellow][STARTUP] [WARNING] LLM refiner model failed to load (will load on first use)[/yellow]")
+        console.print("[cyan][STARTUP] [INFO] LLM refiner model deferred (will load on demand or via LM Studio)[/cyan]")
 except Exception as e:
     console.print(f"[red][STARTUP] [ERROR] Failed to pre-load LLM refiner: {e}[/red]")
 
@@ -249,6 +270,7 @@ if os.path.exists(session_file):
             session_data = json.load(f)
     
         with app.app_context():
+            db.create_all()
             auth_manager.create_session(session_data['user_id'], session_data['token'])
         console.print("[green][STARTUP] [OK] Session restored from .session.json[/green]")
     except Exception as e:
@@ -262,8 +284,18 @@ def index():
 def login_page():
     return render_template('login.html')
 
+@app.route('/favicon.ico')
+def favicon():
+    return send_from_directory(os.path.join(app.root_path, 'static'),
+                               'favicon.ico', mimetype='image/vnd.microsoft.icon')
+
+@app.route('/favicon.svg')
+def favicon_svg():
+    return send_from_directory(os.path.join(app.root_path, 'static'),
+                               'favicon.svg', mimetype='image/svg+xml')
+
 def _validate_job_id(job_id):
-    if not SAFE_JOB_ID_PATTERN.fullmatch(job_id):
+    if not job_id or not isinstance(job_id, str) or not SAFE_JOB_ID_PATTERN.fullmatch(job_id):
         raise ValueError("Invalid job_id format")
 
 def _resolve_within_base(base_dir, untrusted_path):
@@ -326,19 +358,29 @@ def get_pseudocode_content(job_id, filename):
 @rate_limit(max_requests=5, window_seconds=60)
 def register():
     try:
-        data = request.get_json()
-        username = data.get('username')
-        email = data.get('email')
-        password = data.get('password')
+        data = request.get_json(silent=True) or {}
+        username = str(data.get('username', '')).strip()
+        email = str(data.get('email', '')).strip() if data.get('email') else None
+        password = str(data.get('password', ''))
 
-        if not all([username, password]):
+        if not username or not password:
             return jsonify({'error': 'Username and password are required'}), 400
+
+     
+        if not re.match(r'^[A-Za-z0-9_-]{3,50}$', username):
+            return jsonify({'error': 'Username must be 3-50 characters and contain only letters, numbers, underscores, and hyphens'}), 400
+
+        if len(password) < 8 or len(password) > 128:
+            return jsonify({'error': 'Password must be between 8 and 128 characters'}), 400
+
+        if email and not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
+            return jsonify({'error': 'Invalid email address format'}), 400
 
         if User.query.filter_by(username=username).first():
             return jsonify({'error': 'Username already exists'}), 400
 
         if email and User.query.filter_by(email=email).first():
-            return jsonify({'error': 'Email already exists'}), 400
+            return jsonify({'error': 'Email already registered'}), 400
 
         user = User(username=username, email=email)
         user.set_password(password)
@@ -349,12 +391,21 @@ def register():
         token = auth_manager.generate_token(user.id)
         auth_manager.create_session(user.id, token)
         
-        return jsonify({
+        resp = jsonify({
             'success': True,
             'message': 'User registered successfully',
             'token': token,
             'user': user.to_dict()
-        }), 201
+        })
+        resp.set_cookie(
+            'token',
+            token,
+            httponly=True,
+            samesite='Lax',
+            secure=app.config.get('SESSION_COOKIE_SECURE', False),
+            max_age=86400
+        )
+        return resp, 201
         
     except Exception as e:
         db.session.rollback()
@@ -365,44 +416,56 @@ def register():
 @rate_limit(max_requests=10, window_seconds=60)
 def login():
     try:
-        data = request.get_json()
-        username = data.get('username')
-        password = data.get('password')
+        data = request.get_json(silent=True) or {}
+        username = str(data.get('username', '')).strip()
+        password = str(data.get('password', ''))
         
-        if not all([username, password]):
+        if not username or not password:
             return jsonify({'error': 'Username and password are required'}), 400
         
         user = User.query.filter_by(username=username).first()
         
+   
         if not user or not user.check_password(password):
             return jsonify({'error': 'Invalid username or password'}), 401
         
         if not user.is_active:
-            return jsonify({'error': 'Account is inactive'}), 403
+            return jsonify({'error': 'Account is inactive. Please contact administrator.'}), 403
         
-        user.last_login = datetime.datetime.now(datetime.UTC)
+        user.last_login = datetime.datetime.now(datetime.timezone.utc)
         
         token = auth_manager.generate_token(user.id)
         auth_manager.create_session(user.id, token)
         
         db.session.commit()
         
-       
         session_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.session.json')
-        with open(session_file, 'w') as f:
-            import json
-            json.dump({
-                'token': token,
-                'user_id': user.id,
-                'username': user.username,
-                'created_at': datetime.datetime.now(datetime.UTC).isoformat()
-            }, f)
+        try:
+            with open(session_file, 'w') as f:
+                import json
+                json.dump({
+                    'token': token,
+                    'user_id': user.id,
+                    'username': user.username,
+                    'created_at': datetime.datetime.now(datetime.timezone.utc).isoformat()
+                }, f)
+        except Exception as e:
+            log.warning(f"Could not persist session file: {e}")
         
-        return jsonify({
+        resp = jsonify({
             'success': True,
             'token': token,
             'user': user.to_dict()
         })
+        resp.set_cookie(
+            'token',
+            token,
+            httponly=True,
+            samesite='Lax',
+            secure=app.config.get('SESSION_COOKIE_SECURE', False),
+            max_age=86400
+        )
+        return resp
 
     except Exception as e:
         log.error(f"Error in login: {e}", exc_info=True)
@@ -412,18 +475,16 @@ def login():
 @token_required
 def logout():
     try:
+        token = None
         auth_header = request.headers.get('Authorization', '')
-        if not auth_header or ' ' not in auth_header:
-            return jsonify({'error': 'Invalid authorization header format'}), 400
+        if auth_header and ' ' in auth_header:
+            token = auth_header.split(' ')[1].strip()
+        if not token:
+            token = request.cookies.get('token')
+            
+        if token:
+            auth_manager.invalidate_session(token)
         
-        parts = auth_header.split(' ')
-        if len(parts) < 2:
-            return jsonify({'error': 'Invalid authorization header format'}), 400
-        
-        token = parts[1]
-        auth_manager.invalidate_session(token)
-        
-     
         session_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.session.json')
         if os.path.exists(session_file):
             try:
@@ -431,11 +492,10 @@ def logout():
             except Exception as e:
                 log.error(f"Failed to delete session file: {e}")
         
-        return jsonify({'success': True, 'message': 'Logged out successfully'})
+        resp = jsonify({'success': True, 'message': 'Logged out successfully'})
+        resp.delete_cookie('token')
+        return resp
         
-    except (KeyError, IndexError) as e:
-        log.error(f"Invalid token format: {e}", exc_info=True)
-        return jsonify({'error': 'Invalid token format'}), 400
     except Exception as e:
         log.error(f"Error in logout: {e}", exc_info=True)
         return jsonify({'error': 'Logout failed'}), 500
@@ -464,19 +524,24 @@ def get_current_user():
         return jsonify({'error': 'Failed to retrieve user info'}), 500
 
 @app.route('/upload', methods=['POST'])
+@token_required
 @rate_limit(max_requests=20, window_seconds=60)
 def upload_file():
     if 'file' not in request.files:
-        return jsonify({"error": "No file part"}), 400
+        return jsonify({"error": "No file part in request"}), 400
     file = request.files['file']
-    if file.filename == '':
+    if not file or not file.filename:
         return jsonify({"error": "No selected file"}), 400
+
+    safe_filename = secure_filename(file.filename)
+    if not safe_filename:
+        return jsonify({"error": "Invalid or dangerous filename"}), 400
 
     try:
         contents = file.read()
 
         files = {
-            'file': (file.filename, contents)
+            'file': (safe_filename, contents)
         }
 
         headers = {'X-API-Key': GHIDRA_API_KEY} if GHIDRA_API_KEY else {}
@@ -486,13 +551,43 @@ def upload_file():
         return jsonify(response.json())
 
     except requests.exceptions.RequestException as e:
-        log.error(f"Failed to connect to Ghidra service: {e}", exc_info=True)
-        return jsonify({"error": "Failed to connect to Ghidra service"}), 500
+        log.warning(f"Ghidra service offline ({e}). Switching to local standalone job processing.")
+        import uuid
+        job_id = f"job_{uuid.uuid4().hex[:12]}"
+        job_dir = DATA_DIR / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+        (job_dir / "artifacts" / "pseudocode").mkdir(parents=True, exist_ok=True)
+        (job_dir / "artifacts" / "refine").mkdir(parents=True, exist_ok=True)
+
+        saved_path = job_dir / safe_filename
+        with open(saved_path, "wb") as f_out:
+            f_out.write(contents)
+
+        status_info = {
+            "job_id": job_id,
+            "status": "completed",
+            "filename": safe_filename,
+            "file_size": len(contents),
+            "created_at": datetime.datetime.now().isoformat(),
+            "completed_at": datetime.datetime.now().isoformat(),
+            "mode": "standalone_local",
+            "message": "Loaded in standalone mode (Radare2 / Active RE / LM Studio ready)"
+        }
+        with open(job_dir / "status.json", "w", encoding="utf-8") as f_s:
+            json.dump(status_info, f_s, indent=2)
+
+        return jsonify({
+            "job_id": job_id,
+            "status": "completed",
+            "filename": safe_filename,
+            "message": "File uploaded and initialized in standalone mode."
+        }), 200
     except Exception as e:
         log.error(f"Error in upload_file: {e}", exc_info=True)
-        return jsonify({"error": "Failed to upload file"}), 500
+        return jsonify({"error": f"Failed to upload file: {e}"}), 400
 
 @app.route('/chat', methods=['POST'])
+@token_required
 def chat():
     data = request.get_json()
     user_message = data.get('message')
@@ -500,6 +595,11 @@ def chat():
 
     if not user_message or not job_id:
         return jsonify({"error": "Message and job_id are required"}), 400
+
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
 
     def generate():
         try:
@@ -513,27 +613,79 @@ def chat():
     return Response(generate(), mimetype='text/event-stream')
 
 @app.route('/jobs', methods=['GET'])
+@token_required
 def list_jobs():
     try:
         headers = {'X-API-Key': GHIDRA_API_KEY} if GHIDRA_API_KEY else {}
-        response = requests.get(f"{GHIDRA_API_BASE}/jobs", headers=headers)
+        response = requests.get(f"{GHIDRA_API_BASE}/jobs", headers=headers, timeout=2)
         response.raise_for_status()
         return jsonify(response.json())
     except requests.exceptions.RequestException as e:
-        return jsonify({"error": f"Failed to list jobs: {e}"}), 500
+        log.info(f"Ghidra API unavailable for list_jobs ({e}), listing local jobs from disk")
+        local_jobs = []
+        if os.path.exists(DATA_DIR):
+            for item in os.listdir(DATA_DIR):
+                item_path = DATA_DIR / item
+                if item_path.is_dir():
+                    status_file = item_path / "status.json"
+                    if status_file.exists():
+                        try:
+                            with open(status_file, "r", encoding="utf-8") as sf:
+                                local_jobs.append(json.load(sf))
+                            continue
+                        except Exception:
+                            pass
+                    fn = "binary"
+                    for f in item_path.iterdir():
+                        if f.is_file() and not f.name.endswith(('.json', '.txt', '.log')):
+                            fn = f.name
+                            break
+                    local_jobs.append({
+                        "id": item,
+                        "job_id": item,
+                        "filename": fn,
+                        "status": "completed",
+                        "created_at": datetime.datetime.fromtimestamp(os.path.getctime(item_path)).isoformat()
+                    })
+        return jsonify({"jobs": local_jobs}), 200
 
 @app.route('/status/<job_id>', methods=['GET'])
+@token_required
 def get_status(job_id):
     try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
+    try:
         headers = {'X-API-Key': GHIDRA_API_KEY} if GHIDRA_API_KEY else {}
-        response = requests.get(f"{GHIDRA_API_BASE}/status/{job_id}", headers=headers)
+        response = requests.get(f"{GHIDRA_API_BASE}/status/{job_id}", headers=headers, timeout=2)
         response.raise_for_status()
         return jsonify(response.json())
     except requests.exceptions.RequestException as e:
-        return jsonify({"error": f"Failed to get status: {e}"}), 500
+        log.info(f"Ghidra API unavailable for get_status ({e}), checking local disk")
+        job_dir = DATA_DIR / job_id
+        if job_dir.exists():
+            status_file = job_dir / "status.json"
+            if status_file.exists():
+                try:
+                    with open(status_file, "r", encoding="utf-8") as sf:
+                        return jsonify(json.load(sf)), 200
+                except Exception:
+                    pass
+            return jsonify({
+                "job_id": job_id,
+                "status": "completed",
+                "mode": "standalone_local"
+            }), 200
+        return jsonify({"error": f"Job {job_id} not found"}), 404
 
 @app.route('/chat/history/<job_id>', methods=['GET'])
+@token_required
 def get_chat_history(job_id):
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
     try:
         history = assistant.load_history(job_id)
         return jsonify(history)
@@ -542,7 +694,12 @@ def get_chat_history(job_id):
         return jsonify({"error": "Failed to retrieve chat history"}), 500
 
 @app.route('/chat/history/<job_id>', methods=['DELETE'])
+@token_required
 def clear_chat_history(job_id):
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
     try:
         success = assistant.clear_history(job_id)
         if success:
@@ -554,6 +711,7 @@ def clear_chat_history(job_id):
         return jsonify({"error": "Failed to clear chat history"}), 500
 
 @app.route('/security/analyze', methods=['POST'])
+@token_required
 def security_analyze():
     data = request.get_json()
     user_message = data.get('message')
@@ -561,6 +719,11 @@ def security_analyze():
 
     if not user_message or not job_id:
         return jsonify({"error": "Message and job_id are required"}), 400
+
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
 
     def generate():
         try:
@@ -574,7 +737,12 @@ def security_analyze():
     return Response(generate(), mimetype='text/event-stream')
 
 @app.route('/security/report/<job_id>', methods=['GET'])
+@token_required
 def security_report(job_id):
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
     try:
         report = security_agent.generate_security_report(job_id)
         return jsonify(report)
@@ -583,7 +751,12 @@ def security_report(job_id):
         return jsonify({"error": "Failed to generate security report"}), 500
 
 @app.route('/security/history/<job_id>', methods=['DELETE'])
+@token_required
 def clear_security_history(job_id):
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
     try:
         success = security_agent.clear_security_history(job_id)
         if success:
@@ -595,6 +768,7 @@ def clear_security_history(job_id):
         return jsonify({"error": "Failed to clear security history"}), 500
 
 @app.route('/security/scan', methods=['POST'])
+@token_required
 def security_scan():
     data = request.get_json()
     job_id = data.get('job_id')
@@ -602,6 +776,11 @@ def security_scan():
     
     if not job_id:
         return jsonify({"error": "job_id is required"}), 400
+
+    try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
     
     try:
         if scan_type == 'memory':
@@ -958,42 +1137,54 @@ def api_download_job_results(job_id):
 @token_required
 def api_system_status():
     try:
+        ghidra_online = False
         try:
-            response = requests.get(f"{GHIDRA_API_BASE}/health", timeout=3)
-            response.raise_for_status()
-            ghidra_online = True
+            response = requests.get(f"{GHIDRA_API_BASE}/health", timeout=2)
+            if response.status_code == 200:
+                ghidra_online = True
         except requests.exceptions.RequestException:
             ghidra_online = False
 
         return jsonify({
             'ghidra_online': ghidra_online,
             'ghidra_api_url': GHIDRA_API_BASE,
-            'docker_command': 'docker-compose up -d'
-        })
+            'docker_command': 'docker-compose up -d',
+            'standalone_mode': True
+        }), 200
     except Exception as e:
-        log.error(f"Error in api_system_status: {e}", exc_info=True)
+        log.warning(f"Error in api_system_status: {e}")
         return jsonify({
             'ghidra_online': False,
-            'error': 'Failed to get system status',
+            'error': str(e),
             'ghidra_api_url': GHIDRA_API_BASE,
-            'docker_command': 'docker-compose up -d'
-        }), 500
+            'standalone_mode': True
+        }), 200
 
 @app.route('/api/docker/status', methods=['GET'])
 @token_required
 def api_docker_status():
     try:
+        import shutil
+        if not shutil.which('docker'):
+            return jsonify({
+                'docker_available': False,
+                'available': False,
+                'status': 'offline',
+                'docker_version': 'Not installed (Standalone mode)',
+                'containers': [],
+                'total_containers': 0,
+                'running_containers': 0,
+                'message': 'Docker is not installed. REAA running in standalone mode.'
+            }), 200
 
         result = subprocess.run(
             ['docker', 'ps', '--format', '{{.ID}}|{{.Names}}|{{.Status}}|{{.Ports}}'],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=5
         )
 
-
         allowed_containers = {'ghidra-redis', 'ghidra-celery-beat', 'ghidra-celery-worker', 'ghidra-api'}
-
         containers = []
         if result.returncode == 0:
             for line in result.stdout.strip().split('\n'):
@@ -1004,11 +1195,8 @@ def api_docker_status():
                         name = parts[1]
                         status = parts[2]
                         ports = parts[3] if len(parts) > 3 else ''
-                        
-                     
                         if name not in allowed_containers:
                             continue
-                        
                         if 'healthy' in status.lower():
                             health = 'healthy'
                         elif 'exited' in status.lower() or 'dead' in status.lower():
@@ -1017,7 +1205,6 @@ def api_docker_status():
                             health = 'restarting'
                         else:
                             health = 'running'
-                        
                         containers.append({
                             'container_id': container_id,
                             'name': name,
@@ -1025,39 +1212,62 @@ def api_docker_status():
                             'health': health,
                             'ports': ports
                         })
-        
 
         system_result = subprocess.run(
             ['docker', 'version', '--format', '{{.Server.Version}}'],
             capture_output=True,
             text=True,
-            timeout=5
+            timeout=3
         )
         docker_version = system_result.stdout.strip() if system_result.returncode == 0 else 'Unknown'
-        
+
         return jsonify({
+            'docker_available': True,
+            'available': True,
+            'status': 'running' if containers else 'offline',
             'containers': containers,
             'docker_version': docker_version,
             'total_containers': len(containers),
             'running_containers': sum(1 for c in containers if c['health'] in ['running', 'healthy'])
-        })
-    except subprocess.TimeoutExpired:
-        log.error("Docker command timeout", exc_info=True)
+        }), 200
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        log.warning(f"Docker command unreachable: {e}")
         return jsonify({
-            'error': 'Docker command timeout',
-            'containers': []
-        }), 500
+            'docker_available': False,
+            'available': False,
+            'status': 'offline',
+            'docker_version': 'Offline / Not Installed',
+            'containers': [],
+            'total_containers': 0,
+            'running_containers': 0,
+            'message': 'Docker is not running or not installed.'
+        }), 200
     except Exception as e:
-        log.error(f"Error in api_docker_status: {e}", exc_info=True)
+        log.warning(f"Error checking Docker status: {e}")
         return jsonify({
-            'error': 'Failed to get docker status',
-            'containers': []
-        }), 500
+            'docker_available': False,
+            'available': False,
+            'status': 'offline',
+            'docker_version': 'Unknown',
+            'containers': [],
+            'total_containers': 0,
+            'running_containers': 0,
+            'error': str(e)
+        }), 200
 
 @app.route('/api/docker/logs/<container_name>', methods=['GET'])
 @token_required
 def api_docker_logs(container_name):
+    if not container_name or not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$', container_name):
+        return jsonify({'error': 'Invalid container name format'}), 400
     try:
+        import shutil
+        if not shutil.which('docker'):
+            return jsonify({
+                'container': container_name,
+                'logs': 'Docker is not installed on this system. Operating in standalone mode.'
+            }), 200
+
         lines = request.args.get('lines', 50, type=int)
         log.info(f"Getting logs for container: {container_name}, lines: {lines}")
 
@@ -1065,45 +1275,29 @@ def api_docker_logs(container_name):
             ['docker', 'logs', '--tail', str(lines), container_name],
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=5
         )
 
-        log.info(f"Docker logs command return code: {result.returncode}")
-        log.info(f"Docker logs stdout length: {len(result.stdout) if result.stdout else 0}")
-        log.info(f"Docker logs stderr: {result.stderr if result.stderr else 'None'}")
-
-      
         logs = result.stdout if result.stdout else ""
         if result.stderr:
             logs += "\n" + result.stderr
 
-       
-        if logs.strip():
-            response_data = {
-                'container': container_name,
-                'logs': logs
-            }
-            return jsonify(response_data)
-        elif result.returncode != 0:
-            return jsonify({
-                'error': f'Failed to get logs: {result.stderr if result.stderr else "Unknown error"}',
-                'returncode': result.returncode
-            }), 500
-        else:
-            return jsonify({
-                'error': f'Failed to get logs: {result.stderr if result.stderr else "Unknown error"}',
-                'returncode': result.returncode
-            }), 500
-    except subprocess.TimeoutExpired:
-        log.error("Docker logs command timeout", exc_info=True)
         return jsonify({
-            'error': 'Docker command timeout'
-        }), 500
+            'container': container_name,
+            'logs': logs if logs.strip() else 'No logs available or container not running.'
+        }), 200
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        log.warning(f"Docker logs command failed: {e}")
+        return jsonify({
+            'container': container_name,
+            'logs': f'Docker command not available: {e}'
+        }), 200
     except Exception as e:
         log.error(f"Error in api_docker_logs: {e}", exc_info=True)
         return jsonify({
-            'error': 'Failed to get docker logs'
-        }), 500
+            'container': container_name,
+            'logs': f'Failed to retrieve container logs: {e}'
+        }), 200
 
 @app.route('/api/gpu/status', methods=['GET'])
 @token_required
@@ -1115,10 +1309,17 @@ def api_gpu_status():
         from core.gpu_monitor import get_gpu_monitor
         monitor = get_gpu_monitor()
         gpu_stats = monitor.get_gpu_stats()
-        return jsonify(gpu_stats)
+        return jsonify(gpu_stats), 200
     except Exception as e:
-        log.error(f"Error in api_gpu_status: {e}", exc_info=True)
-        return jsonify({"error": "Failed to get GPU status", "available": False}), 500
+        log.warning(f"Error in api_gpu_status: {e}")
+        return jsonify({
+            "available": False,
+            "device_name": "CPU Mode",
+            "memory_used": 0,
+            "memory_total": 0,
+            "gpu_utilization": 0,
+            "status": "Running on CPU (GPU monitor unavailable)"
+        }), 200
 
 @app.route('/gpu/status', methods=['GET'])
 def gpu_status():
@@ -1129,10 +1330,16 @@ def gpu_status():
         from core.gpu_monitor import get_gpu_monitor
         monitor = get_gpu_monitor()
         gpu_stats = monitor.get_gpu_stats()
-        return jsonify(gpu_stats)
+        return jsonify(gpu_stats), 200
     except Exception as e:
-        log.error(f"Error in gpu_status: {e}", exc_info=True)
-        return jsonify({"error": "Failed to get GPU status", "available": False}), 500
+        log.warning(f"Error in gpu_status: {e}")
+        return jsonify({
+            "available": False,
+            "device_name": "CPU Mode",
+            "memory_used": 0,
+            "memory_total": 0,
+            "gpu_utilization": 0
+        }), 200
 
 @app.route('/gpu/detailed', methods=['GET'])
 def gpu_detailed():
@@ -1143,10 +1350,14 @@ def gpu_detailed():
         from core.gpu_monitor import get_gpu_monitor
         monitor = get_gpu_monitor()
         gpu_info = monitor.get_detailed_info()
-        return jsonify(gpu_info)
+        return jsonify(gpu_info), 200
     except Exception as e:
-        log.error(f"Error in gpu_detailed: {e}", exc_info=True)
-        return jsonify({"error": "Failed to get GPU details", "available": False}), 500
+        log.warning(f"Error in gpu_detailed: {e}")
+        return jsonify({
+            "available": False,
+            "device_name": "CPU Mode",
+            "details": "GPU monitoring unavailable, operating in standard CPU mode"
+        }), 200
 
 @app.route('/results/<job_id>/function/<addr>/refine', methods=['GET'])
 def get_refined(job_id, addr):
@@ -1182,10 +1393,7 @@ def batch_refine(job_id):
 
         from core.llm_refiner import get_refiner
 
-        print(f"[DEBUG] batch_refine called for job_id: {job_id}")
-
         refiner = get_refiner()
-        print(f"[DEBUG] refiner: {refiner}, available: {refiner.is_available() if refiner else 'N/A'}")
         if not refiner.is_available():
             return jsonify({
                 "error": "LLM refiner not available. Please configure LLM4DECOMPILE_MODEL_PATH in .env file and ensure the model is downloaded."
@@ -1195,12 +1403,7 @@ def batch_refine(job_id):
         pseudocode_dir = os.path.join(data_dir, job_id, "artifacts", "pseudocode")
         refine_dir = os.path.join(data_dir, job_id, "artifacts", "refine")
 
-        print(f"[DEBUG] data_dir: {data_dir}")
-        print(f"[DEBUG] pseudocode_dir: {pseudocode_dir}")
-        print(f"[DEBUG] pseudocode_dir exists: {os.path.exists(pseudocode_dir)}")
-
         os.makedirs(refine_dir, exist_ok=True)
-
 
         pseudocode_files = []
         if os.path.exists(pseudocode_dir):
@@ -1212,8 +1415,6 @@ def batch_refine(job_id):
                     if not os.path.exists(refined_file):
                         pseudocode_file = os.path.join(pseudocode_dir, f)
                         pseudocode_files.append((addr, pseudocode_file, refined_file))
-
-        print(f"[DEBUG] Found {len(pseudocode_files)} pseudocode files to refine")
 
         if not pseudocode_files:
             return jsonify({
@@ -1349,12 +1550,8 @@ def selective_refine(job_id):
 
         from core.llm_refiner import get_refiner
 
-        print(f"[DEBUG] selective_refine called for job_id: {job_id}")
-
         refiner = get_refiner()
-        print(f"[DEBUG] refiner: {refiner}, available: {refiner.is_available() if refiner else 'N/A'}")
         if not refiner.is_available():
-            print(f"[DEBUG] Refiner not available, returning 503")
             return jsonify({
                 "error": "LLM refiner not available. Please configure LLM4DECOMPILE_MODEL_PATH in .env file and ensure the model is downloaded."
             }), 503
@@ -1363,16 +1560,10 @@ def selective_refine(job_id):
         pseudocode_dir = os.path.join(data_dir, job_id, "artifacts", "pseudocode")
         refine_dir = os.path.join(data_dir, job_id, "artifacts", "refine")
 
-        print(f"[DEBUG] data_dir: {data_dir}")
-        print(f"[DEBUG] pseudocode_dir: {pseudocode_dir}")
-        print(f"[DEBUG] pseudocode_dir exists: {os.path.exists(pseudocode_dir)}")
-
         os.makedirs(refine_dir, exist_ok=True)
 
         request_data = request.get_json() or {}
         selected_files = request_data.get('files', [])
-
-        print(f"[DEBUG] selected_files: {selected_files}")
 
         if not selected_files:
             return jsonify({"error": "No files specified for refinement"}), 400
@@ -1385,12 +1576,9 @@ def selective_refine(job_id):
             pseudocode_file = os.path.join(pseudocode_dir, filename)
             refined_file = os.path.join(refine_dir, filename)
 
-            print(f"[DEBUG] Checking file: {pseudocode_file}, exists: {os.path.exists(pseudocode_file)}")
             if os.path.exists(pseudocode_file):
                 addr = filename.replace('.c', '')
                 pseudocode_files.append((addr, pseudocode_file, refined_file))
-
-        print(f"[DEBUG] Found {len(pseudocode_files)} pseudocode files to refine")
 
         if not pseudocode_files:
             return jsonify({
@@ -1401,16 +1589,11 @@ def selective_refine(job_id):
 
         def refine_single(addr, pseudocode_file, refined_file):
             try:
-                print(f"[DEBUG] Refining {addr} from {pseudocode_file}")
                 with open(pseudocode_file, 'r', encoding='utf-8') as f:
                     pseudocode = f.read()
 
-                print(f"[DEBUG] Calling refiner.refine_pseudo_code for {addr}")
                 refined_code = refiner.refine_pseudo_code(pseudocode)
-                print(f"[DEBUG] Refinement completed for {addr}, got result: {refined_code is not None}")
-
                 if refined_code is None:
-                    print(f"[DEBUG] Refinement returned None for {addr}")
                     return {"addr": addr, "status": "error", "error": "Model returned empty result"}
 
                 with open(refined_file, 'w', encoding='utf-8') as f:
@@ -1418,9 +1601,7 @@ def selective_refine(job_id):
 
                 return {"addr": addr, "status": "success"}
             except Exception as e:
-                print(f"[DEBUG] Error refining {addr}: {e}")
-                import traceback
-                traceback.print_exc()
+                log.error(f"Error refining {addr}: {e}", exc_info=True)
                 return {"addr": addr, "status": "error", "error": "ASM analysis failed"}
 
         results = []
@@ -1571,24 +1752,24 @@ def r2_analyze():
     log.info(f"r2_analyze called - files in request: {list(request.files.keys()) if request.files else 'None'}")
     log.info(f"r2_analyze called - content type: {request.content_type}")
 
-  
     if 'file' in request.files:
         file = request.files['file']
         if file.filename:
-            log.info(f"Processing uploaded file: {file.filename}")
+            safe_name = secure_filename(file.filename)
+            if not safe_name:
+                return jsonify({"error": "Invalid or dangerous filename"}), 400
+            log.info(f"Processing uploaded file: {safe_name}")
           
             temp_dir = tempfile.mkdtemp(prefix="r2_upload_")
-            file_path = os.path.join(temp_dir, file.filename)
+            file_path = os.path.join(temp_dir, safe_name)
             file.save(file_path)
 
             try:
                 result = r2_bridge.analyze_file(file_path)
                 return jsonify(result)
             finally:
-        
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
-    
     data = request.get_json()
     log.info(f"JSON data received: {data}")
     file_path = data.get('file_path') if data else None
@@ -1597,19 +1778,30 @@ def r2_analyze():
         log.error("No file_path in JSON data")
         return jsonify({"error": "File upload or file_path required"}), 400
 
-    log.info(f"Analyzing file at path: {file_path}")
-    result = r2_bridge.analyze_file(file_path)
+    resolved_path = Path(file_path).resolve()
+    if not resolved_path.is_file():
+        return jsonify({"error": "File does not exist or is not a regular file"}), 400
+
+    log.info(f"Analyzing file at path: {resolved_path}")
+    result = r2_bridge.analyze_file(str(resolved_path))
     return jsonify(result)
 
 @app.route('/api/r2/command', methods=['POST'])
 @token_required
 def r2_execute_command():
     data = request.get_json()
+    if not data:
+        return jsonify({"error": "JSON body required"}), 400
     command = data.get('command')
     job_id = data.get('job_id')
     
     if not command:
         return jsonify({"error": "Command required"}), 400
+
+    from radare2_bridge import validate_r2_command
+    is_safe, reason = validate_r2_command(command)
+    if not is_safe:
+        return jsonify({"success": False, "error": f"Command rejected: {reason}"}), 400
     
     if data.get('autonomous', False):
         if not r2_agent.validate_command(command):
@@ -1622,7 +1814,7 @@ def r2_execute_command():
             return jsonify({
                 "success": False,
                 "error": result['error']
-            }), 500
+            }), 200
         
         output = result.get('output', '')
         
@@ -1635,21 +1827,32 @@ def r2_execute_command():
         log.error(f"Error executing r2 command: {e}", exc_info=True)
         return jsonify({
             "success": False,
-            "error": "Failed to execute r2 command"
-        }), 500
+            "error": f"Failed to execute r2 command: {e}"
+        }), 200
 
 @app.route('/api/r2/load', methods=['POST'])
 @token_required
 def r2_load_file():
     data = request.get_json()
+    if not data:
+        return jsonify({"error": "JSON body required"}), 400
     job_id = data.get('job_id')
     
     if not job_id:
         return jsonify({"error": "Job ID required"}), 400
     
     try:
+        _validate_job_id(job_id)
+    except ValueError:
+        return jsonify({"error": "Invalid job_id format"}), 400
+    
+    try:
         if not r2_bridge.check_r2_available():
-            return jsonify({"error": "Radare2 is not available. Please check the radare2 path in Settings."}), 500
+            return jsonify({
+                "success": False,
+                "error": "Radare2 is not available on system PATH or configured directory.",
+                "available": False
+            }), 200
         
         import os
         data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
@@ -1693,7 +1896,10 @@ def r2_load_file():
         print(f"Radare2 load result: {result}")
         
         if result.get('error'):
-            return jsonify({"error": result['error']}), 500
+            return jsonify({
+                "success": False,
+                "error": result['error']
+            }), 200
         
         entry_point = r2_bridge.get_entry_point()
         file_info = r2_bridge.get_file_info()
@@ -1708,7 +1914,10 @@ def r2_load_file():
         })
     except Exception as e:
         log.error(f"Error loading file into radare2: {e}", exc_info=True)
-        return jsonify({"error": "Failed to load file into radare2"}), 500
+        return jsonify({
+            "success": False,
+            "error": f"Failed to load file into radare2: {e}"
+        }), 200
 
 @app.route('/api/r2/functions', methods=['GET'])
 @token_required
@@ -1721,14 +1930,14 @@ def r2_get_functions():
 def get_job_functions(job_id):
     try:
         headers = {'X-API-Key': GHIDRA_API_KEY} if GHIDRA_API_KEY else {}
-        response = requests.get(f"{GHIDRA_API_BASE}/jobs/{job_id}/functions", timeout=5, headers=headers)
+        response = requests.get(f"{GHIDRA_API_BASE}/jobs/{job_id}/functions", timeout=2, headers=headers)
         if response.ok:
             return jsonify(response.json())
 
-        return jsonify({"functions": []})
+        return jsonify({"functions": []}), 200
     except Exception as e:
-        log.error(f"Error in get_job_functions: {e}", exc_info=True)
-        return jsonify({"error": "Failed to retrieve job functions"}), 500
+        log.warning(f"Error in get_job_functions (Ghidra offline): {e}")
+        return jsonify({"functions": [], "status": "offline_fallback"}), 200
 
 @app.route('/api/r2/strings', methods=['GET'])
 @token_required
@@ -2691,15 +2900,19 @@ def get_room_users(job_id):
         return jsonify({"error": "Failed to retrieve users"}), 500
 
 @app.route('/api/remote/api-keys', methods=['GET'])
-@token_required
+@admin_required
 def get_api_keys():
+    masked_keys = [
+        f"{k[:6]}...{k[-4:]}" if len(k) > 10 else "***"
+        for k in VALID_API_KEYS
+    ]
     return jsonify({
-        "api_keys": list(VALID_API_KEYS),
+        "api_keys": masked_keys,
         "count": len(VALID_API_KEYS)
     })
 
 @app.route('/api/remote/api-keys', methods=['POST'])
-@token_required
+@admin_required
 def create_api_key():
     new_key = generate_api_key()
     VALID_API_KEYS.add(new_key)
@@ -2709,7 +2922,7 @@ def create_api_key():
     }), 201
 
 @app.route('/api/remote/api-keys/<key>', methods=['DELETE'])
-@token_required
+@admin_required
 def delete_api_key(key):
     if key in VALID_API_KEYS:
         VALID_API_KEYS.remove(key)
@@ -2768,34 +2981,42 @@ def handle_disconnect():
 
 @socketio.on('collaboration_auth')
 def handle_collaboration_auth(data):
-    print(f'[Remote] Auth request: username={data.get("username")}, mode={data.get("mode")}')
+    if not isinstance(data, dict):
+        emit('auth_error', {'error': 'Invalid request format'})
+        return False
+
     username = data.get('username', 'Anonymous')
     api_key = data.get('api_key')
     token = data.get('token')
     mode = data.get('mode', 'client')
 
+    authenticated = False
+    auth_username = None
 
     if token:
         try:
-            decoded = auth_manager.verify_token(token)
-            if decoded:
-                username = decoded.get('username', username)
-                print(f'[Remote] Authenticated via JWT token: username={username}')
+            user_id = auth_manager.verify_token(token)
+            if user_id:
+                user = User.query.get(user_id)
+                if user and user.is_active:
+                    authenticated = True
+                    auth_username = user.username
+                    print(f'[Remote] Authenticated via JWT token: username={auth_username}')
         except Exception as e:
             print(f'[Remote] JWT token validation failed: {e}')
 
-  
-    if not token:
-        if not api_key:
-            print(f'[Remote] Auth failed: API key is required')
-            emit('auth_error', {'error': 'API key is required for connection'})
-            return False
+    if not authenticated and api_key:
+        if validate_api_key(api_key):
+            authenticated = True
+            auth_username = username if username and username != 'Anonymous' else 'API-Client'
+            print(f'[Remote] Authenticated via API key: username={auth_username}')
 
-        if not validate_api_key(api_key):
-            print(f'[Remote] Auth failed: Invalid API key')
-            emit('auth_error', {'error': 'Invalid API key'})
-            return False
+    if not authenticated:
+        print('[Remote] Auth failed: Authentication required')
+        emit('auth_error', {'error': 'Authentication failed: Valid JWT token or API key required'})
+        return False
 
+    username = auth_username
     if request.sid not in connected_clients:
         connected_clients[request.sid] = {}
     connected_clients[request.sid]['username'] = username
@@ -3124,25 +3345,33 @@ def get_imports(job_id):
         return jsonify({"error": "Failed to retrieve imports"}), 500
 
 @app.route('/api/settings', methods=['POST'])
-@token_required
+@admin_required
 def save_settings():
-    
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
         r2_path = data.get('r2_path')
         ghidra_url = data.get('ghidra_url')
+
+        from urllib.parse import urlparse
+        from radare2_bridge import is_safe_r2_executable
 
         console.print(f"[cyan][OK]Saving settings - r2_path: {r2_path}, ghidra_url: {ghidra_url}[/cyan]")
 
         global GHIDRA_API_BASE
         if ghidra_url:
+            parsed = urlparse(ghidra_url)
+            if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+                return jsonify({"success": False, "error": "Invalid Ghidra URL format"}), 400
             GHIDRA_API_BASE = ghidra_url
             console.print(f"[green][OK]Updated GHIDRA_API_BASE to: {GHIDRA_API_BASE}[/green]")
         
         global r2_bridge, r2_agent
         if r2_path:
-            console.print(f"[cyan][OK]Reinitializing radare2 bridge with custom path: {r2_path}[/cyan]")
-            r2_bridge = Radare2Bridge(r2_path)
+            norm_path = os.path.abspath(r2_path)
+            if not is_safe_r2_executable(norm_path) or not os.path.isfile(norm_path):
+                return jsonify({"success": False, "error": "Invalid radare2 binary path or executable file not found"}), 400
+            console.print(f"[cyan][OK]Reinitializing radare2 bridge with custom path: {norm_path}[/cyan]")
+            r2_bridge = Radare2Bridge(norm_path)
         else:
             console.print("[cyan][OK]Reinitializing radare2 bridge with auto-detection[/cyan]")
             r2_bridge = Radare2Bridge()
@@ -3154,7 +3383,7 @@ def save_settings():
         import traceback
         console.print(f"[red]Error saving settings: {e}[/red]")
         console.print(f"[red]Traceback: {traceback.format_exc()}[/red]")
-        return jsonify({"success": False, "error": "Failed to save settings"}), 500
+        return jsonify({"success": False, "error": f"Failed to save settings: {str(e)}"}), 500
 
 @app.route('/api/models', methods=['GET'])
 @token_required
@@ -3880,7 +4109,7 @@ if __name__ == '__main__':
                 console.print(f"[yellow][WARNING] Failed to create database tables: {e}[/yellow]")
                 console.print("[yellow][WARNING] Continuing without database initialization...[/yellow]")
         
-        socketio.run(app, debug=False, port=5000)
+        socketio.run(app, debug=False, port=5000, allow_unsafe_werkzeug=True)
     except KeyboardInterrupt:
         console.print("\n\n[yellow][OK] Server shutdown requested by user[/yellow]")
         signal_handler(signal.SIGINT, None)

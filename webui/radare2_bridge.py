@@ -12,6 +12,55 @@ from rich.console import Console
 
 console = Console()
 
+SAFE_R2_EXECUTABLE_NAMES = {'r2', 'r2.exe', 'r2.bat', 'radare2', 'radare2.exe'}
+DANGEROUS_COMMAND_CHARS = set("!|;`&$><\n\r\\")
+
+SAFE_R2_COMMANDS = {
+    "pdf", "pd", "pds", "pdj", "pdr", "pda", "pdb",
+    "px", "pxw", "pxq", "pxa", "pxb", "pxh", "ps", "psz", "pf", "pv",
+    "i", "iI", "ia", "ic", "ie", "is", "iS", "iz", "izz", "ij", "il", "ih", "iE", "iM",
+    "afl", "afll", "af", "afc", "afr", "afi", "afij", "aflj", "aaa", "aa", "afb",
+    "s", "s-", "s+",
+    "dr", "dm", "dp",
+    "?", "?v", "e"
+}
+
+def is_safe_r2_executable(path: str) -> bool:
+    if not path or not isinstance(path, str):
+        return False
+    base = os.path.basename(path).lower()
+    return base in SAFE_R2_EXECUTABLE_NAMES
+
+def validate_r2_command(command: str) -> tuple:
+    if not command or not isinstance(command, str):
+        return False, "Command must be a non-empty string"
+    
+    cmd_str = command.strip()
+    if not cmd_str:
+        return False, "Empty command"
+        
+    for ch in cmd_str:
+        if ch in DANGEROUS_COMMAND_CHARS:
+            return False, f"Dangerous character detected in command: {ch!r}"
+            
+    if cmd_str.startswith(('!', '|', ';', '`', '&', '$', '>', '<', '.', '=', '#')):
+        return False, "Command begins with an unauthorized prefix"
+        
+    parts = cmd_str.split()
+    base_cmd = parts[0]
+    
+    if base_cmd.startswith('w') or base_cmd.startswith('oo') or base_cmd == 'o+':
+        return False, "Write operations are strictly prohibited"
+        
+    if base_cmd not in SAFE_R2_COMMANDS:
+        return False, f"Command '{base_cmd}' is not in the allowed radare2 command allowlist"
+        
+    if base_cmd == 'e':
+        if any('=' in part for part in parts[1:]):
+            return False, "Setting configuration values with 'e' is not allowed"
+            
+    return True, "Valid"
+
 
 class Radare2Bridge:
     """Bridge for interacting with radare2 CLI"""
@@ -19,6 +68,8 @@ class Radare2Bridge:
     def __init__(self, r2_path: str = None):
         if r2_path:
             r2_path = os.path.abspath(r2_path)
+            if not is_safe_r2_executable(r2_path):
+                raise ValueError(f"Invalid radare2 binary name: {os.path.basename(r2_path)}. Must be one of {SAFE_R2_EXECUTABLE_NAMES}")
             self.r2_path = r2_path
             if os.path.exists(r2_path):
                 console.print(f"[cyan]Using custom radare2 path: {r2_path}[/cyan]")
@@ -220,6 +271,10 @@ class Radare2Bridge:
         """Execute a radare2 command on current file"""
         if not self.current_file:
             return {"error": "No file loaded"}
+        
+        is_safe, reason = validate_r2_command(command)
+        if not is_safe:
+            return {"error": f"Security violation: {reason}"}
         
         try:
             if sys.platform != 'win32':
@@ -435,20 +490,18 @@ class Radare2AgentController:
     
     def validate_command(self, command: str) -> bool:
         """Validate if command is allowed within boundaries"""
-        cmd_parts = command.split()
+        is_safe, _ = validate_r2_command(command)
+        if not is_safe:
+            return False
+            
+        cmd_parts = command.strip().split()
         if not cmd_parts:
             return False
         
         base_cmd = cmd_parts[0]
         
-        if base_cmd not in self.boundaries["allowed_commands"]:
+        if base_cmd not in self.boundaries.get("allowed_commands", []):
             return False
-        
-        if self.boundaries["read_only"]:
-            dangerous_commands = ["w", "wa", "wc", "wf", "w+", "oo+"]
-            for d in dangerous_commands:
-                if d in cmd_parts:
-                    return False
         
         return True
     

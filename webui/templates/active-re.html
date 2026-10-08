@@ -4,70 +4,100 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Active Reverse Engineering - REAA</title>
-    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+    <link rel="alternate icon" type="image/x-icon" href="/favicon.ico">
     <script src="{{ url_for('static', filename='css/libs/tailwind.js') }}"></script>
     <script src="{{ url_for('static', filename='js/libs/jquery.min.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Thai:wght@300;400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/libs/atom-one-dark.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/liquid-glass.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
     <script src="{{ url_for('static', filename='js/libs/highlight.min.js') }}"></script>
+    <script type="speculationrules">
+    {
+      "prerender": [
+        {
+          "source": "list",
+          "urls": ["/", "/active-re/plan", "/active-re/execute", "/active-re/monitor", "/active-re/orchestrator"],
+          "eagerness": "moderate"
+        }
+      ]
+    }
+    </script>
     <style>
         body {
-            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            background-color: var(--color-canvas);
             min-height: 100vh;
         }
         .card {
-            background: rgba(30, 41, 59, 0.8);
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(99, 102, 241, 0.2);
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px) saturate(180%);
+            -webkit-backdrop-filter: blur(16px) saturate(180%);
+            border: 1px solid var(--glass-border);
+            box-shadow: var(--shadow-glass);
+            transition: all var(--transition-normal);
+        }
+        .card:hover {
+            border-color: var(--glass-border-hover);
+            box-shadow: var(--shadow-glass-lg);
         }
         .btn-action {
-            background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-            transition: all 0.3s ease;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, rgba(99, 102, 241, 0.85) 0%, rgba(139, 92, 246, 0.85) 100%);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+            transition: all var(--transition-normal);
         }
         .btn-action:hover {
             transform: translateY(-2px);
-            box-shadow: 0 10px 20px rgba(99, 102, 241, 0.3);
+            background: linear-gradient(135deg, rgba(99, 102, 241, 0.95) 0%, rgba(139, 92, 246, 0.95) 100%);
+            box-shadow: var(--glow-indigo), 0 8px 24px rgba(99, 102, 241, 0.4);
         }
     </style>
 </head>
 <body class="text-gray-200">
-    <div class="container mx-auto px-4 py-8">
+    <div class="container mx-auto px-4 py-6 sm:py-8 max-w-6xl">
      
-        <div class="flex justify-between items-center mb-8">
-            <h1 class="text-3xl font-bold text-white">Active Reverse Engineering</h1>
-            <a href="/" class="text-indigo-400 hover:text-indigo-300 transition">← Back to Dashboard</a>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-6 sm:mb-8">
+            <h1 class="text-2xl sm:text-3xl font-bold text-white leading-tight">Active Reverse Engineering</h1>
+            <a href="/" class="text-sm text-indigo-400 hover:text-indigo-300 transition shrink-0">← Back to Dashboard</a>
         </div>
 
-        <div class="card rounded-xl p-6 mb-6">
-            <h2 class="text-xl font-semibold mb-4 text-indigo-300">Select Job</h2>
-            <div class="flex gap-4">
-                <select id="job-select" class="flex-1 bg-gray-800 border border-gray-600 rounded-lg px-4 py-3 text-gray-200 focus:outline-none focus:border-indigo-500">
+        <div class="card rounded-xl p-4 sm:p-6 mb-6">
+            <h2 class="text-lg sm:text-xl font-semibold mb-3 sm:mb-4 text-indigo-300">Select Job</h2>
+            <div class="flex flex-col sm:flex-row gap-3">
+                <select id="job-select" class="flex-1 bg-gray-800 border border-gray-600 rounded-lg px-4 py-2.5 sm:py-3 text-sm text-gray-200 focus:outline-none focus:border-indigo-500">
                     <option value="">-- Select a job --</option>
                 </select>
-                <button id="load-job-btn" class="btn-action px-6 py-3 rounded-lg font-medium text-white">
+                <button id="load-job-btn" class="btn-action px-6 py-2.5 sm:py-3 rounded-lg font-medium text-white text-sm">
                     Load Job
                 </button>
             </div>
         </div>
 
      
-        <div id="job-info" class="card rounded-xl p-6 mb-6 hidden">
-            <h2 class="text-xl font-semibold mb-4 text-indigo-300">Job Information</h2>
-            <div class="grid grid-cols-2 gap-4">
+        <div id="job-info" class="card rounded-xl p-4 sm:p-6 mb-6 hidden">
+            <h2 class="text-lg sm:text-xl font-semibold mb-3 sm:mb-4 text-indigo-300">Job Information</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                    <p class="text-gray-400 text-sm">Job ID</p>
-                    <p id="job-id" class="text-white font-medium">-</p>
+                    <p class="text-gray-400 text-xs sm:text-sm">Job ID</p>
+                    <p id="job-id" class="text-white font-medium text-sm font-mono break-all">-</p>
                 </div>
                 <div>
-                    <p class="text-gray-400 text-sm">Filename</p>
-                    <p id="job-filename" class="text-white font-medium">-</p>
+                    <p class="text-gray-400 text-xs sm:text-sm">Filename</p>
+                    <p id="job-filename" class="text-white font-medium text-sm break-words">-</p>
                 </div>
                 <div>
-                    <p class="text-gray-400 text-sm">Status</p>
-                    <p id="job-status" class="text-white font-medium">-</p>
+                    <p class="text-gray-400 text-xs sm:text-sm">Status</p>
+                    <p id="job-status" class="text-white font-medium text-sm">-</p>
                 </div>
                 <div>
-                    <p class="text-gray-400 text-sm">Binary Path</p>
-                    <p id="job-binary-path" class="text-white font-medium text-sm break-all">-</p>
+                    <p class="text-gray-400 text-xs sm:text-sm">Binary Path</p>
+                    <p id="job-binary-path" class="text-white font-medium text-xs sm:text-sm font-mono break-all">-</p>
                 </div>
             </div>
         </div>

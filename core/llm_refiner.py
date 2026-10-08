@@ -23,16 +23,20 @@ class TimeoutError(Exception):
 
 
 class LLMRefiner:
-    """Service for refining decompiled code using LLM4Decompile"""
+    """Service for refining decompiled code using LLM4Decompile via LM Studio or PyTorch"""
 
     def __init__(self, model_path: Optional[str] = None):
         """
         Initialize the LLM refiner
 
         Args:
-            model_path: Path to the llm4decompile model. If None, uses env var or default
+            model_path: Path/key to the llm4decompile model. If None, uses env var or default
         """
-        self.model_path = model_path or settings.LLM4DECOMPILE_MODEL_PATH
+        self.model_path = model_path or getattr(settings, 'LLM4DECOMPILE_MODEL_PATH', 'mradermacher/llm4decompile-9b-v2-GGUF')
+        self.backend = getattr(settings, 'LLM4DECOMPILE_BACKEND', 'lmstudio').lower()
+        self.api_base = getattr(settings, 'LLM4DECOMPILE_API_BASE', getattr(settings, 'API_BASE', 'http://localhost:1234/v1'))
+        self.api_key = getattr(settings, 'API_KEY', 'lm-studio')
+        self.lmstudio_client = None
         self.tokenizer = None
         self.model = None
         self.device = None
@@ -41,11 +45,22 @@ class LLMRefiner:
     
     def load_model(self) -> bool:
         """
-        Load the LLM model and tokenizer
+        Load the LLM model or initialize LM Studio client
 
         Returns:
             bool: True if successful, False otherwise
         """
+        if self.backend == "lmstudio":
+            try:
+                from openai import OpenAI
+                self.lmstudio_client = OpenAI(base_url=self.api_base, api_key=self.api_key)
+                self.device = "lmstudio"
+                self._initialized = True
+                log.info(f"LLM refiner initialized using LM Studio backend at {self.api_base} with model {self.model_path}")
+                return True
+            except Exception as e:
+                log.warning(f"Failed to initialize LM Studio client for refiner: {e}, falling back to local PyTorch")
+
         if not self.model_path:
             log.warning("LLM4DECOMPILE_MODEL_PATH not set, skipping model load")
             return False
@@ -201,10 +216,42 @@ class LLMRefiner:
             log.error("Empty pseudo-code provided")
             return None
 
+        prompt = f"# This is the assembly code:\n{pseudo_code}\n# What is the source code?\n"
+        tokens_limit = max_new_tokens or getattr(settings, 'LLM4DECOMPILE_MAX_NEW_TOKENS', 2048)
+
+        if self.backend == "lmstudio" and self.lmstudio_client:
+            models_to_try = [self.model_path]
+            main_model = getattr(settings, 'MODEL_NAME', None)
+            if main_model and main_model != self.model_path:
+                models_to_try.append(main_model)
+
+            for attempt in range(max_retries):
+                for m in models_to_try:
+                    try:
+                        log.info(f"Refining with LM Studio model '{m}' (attempt {attempt + 1}/{max_retries})")
+                        response = self.lmstudio_client.chat.completions.create(
+                            model=m,
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": "You are an expert reverse engineering assistant specialized in decompiling binary assembly into readable, clean C code. Output only the refined C source code."
+                                },
+                                {"role": "user", "content": prompt}
+                            ],
+                            max_tokens=tokens_limit,
+                            temperature=getattr(settings, 'LLM4DECOMPILE_TEMPERATURE', 0.2)
+                        )
+                        refined_code = response.choices[0].message.content if response.choices else ""
+                        if refined_code and refined_code.strip():
+                            return self.clean_tokens(refined_code)
+                    except Exception as ex:
+                        log.warning(f"LM Studio model '{m}' attempt failed: {ex}")
+                if attempt == max_retries - 1:
+                    log.error("All LM Studio refinement attempts exhausted")
+                    return None
+
         for attempt in range(max_retries):
             try:
-                prompt = f"# This is the assembly code:\n{pseudo_code}\n# What is the source code?\n"
-
                 log.info(f"[DEBUG] Tokenizing prompt (length: {len(prompt)}), attempt {attempt + 1}/{max_retries}")
                 inputs = self.tokenizer(prompt, return_tensors="pt")
 
@@ -335,6 +382,7 @@ class LLMRefiner:
         """Get device information"""
         return {
             "device": self.device,
+            "backend": self.backend,
             "cuda_available": torch.cuda.is_available(),
             "initialized": self._initialized,
             "model_path": self.model_path,

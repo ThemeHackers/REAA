@@ -135,6 +135,13 @@ if __name__ == '__main__':
         border_style="cyan"
     ))
     
-    with Connection(redis_conn):
-        worker = Worker(queues)
-        worker.work(with_scheduler=True)
+    try:
+        redis_conn.ping()
+        with Connection(redis_conn):
+            worker = Worker(queues)
+            worker.work(with_scheduler=True)
+    except (KeyboardInterrupt, SystemExit):
+        console.print("\n[yellow][INFO] Worker stopped by user.[/yellow]")
+    except Exception as e:
+        console.print(f"[yellow][WARNING] Redis worker could not connect: {e}[/yellow]")
+        console.print("[cyan][INFO] REAA WebUI operates in standalone direct-dispatch mode when worker is offline.[/cyan]")

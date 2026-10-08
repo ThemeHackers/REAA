@@ -41,11 +41,17 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     
  
-    OLLAMA_MAX_TOKENS: int = 4096
-    OLLAMA_TEMPERATURE: float = 0.7
-    
+    API_KEY: str = "lm-studio"
+    API_BASE: str = "http://localhost:1234/v1"
+    MODEL_NAME: str = "google/gemma-4-e4b"
 
-    LLM4DECOMPILE_MODEL_PATH: Optional[str] = "LLM4Binary/llm4decompile-1.3b-v2"
+    LMSTUDIO_MAX_TOKENS: int = 4096
+    LMSTUDIO_TEMPERATURE: float = 0.7
+
+
+    LLM4DECOMPILE_MODEL_PATH: Optional[str] = "mradermacher/llm4decompile-9b-v2-GGUF"
+    LLM4DECOMPILE_BACKEND: str = "lmstudio"
+    LLM4DECOMPILE_API_BASE: str = "http://localhost:1234/v1"
     LLM4DECOMPILE_DEVICE: str = "auto"
     LLM4DECOMPILE_DTYPE: str = "bfloat16"
     LLM4DECOMPILE_MAX_MEMORY: Optional[str] = None
@@ -69,9 +75,9 @@ class Settings(BaseSettings):
     FRIDA_DEVICE_TIMEOUT: int = 60
 
     ANGR_ENABLED: bool = True
-    ANGR_LLM_MODEL: str = "llama3.2:3b"
-    ANGR_LLM_API_BASE: str = "http://localhost:11434/v1"
-    ANGR_LLM_API_KEY: Optional[str] = None
+    ANGR_LLM_MODEL: str = "google/gemma-4-e4b"
+    ANGR_LLM_API_BASE: str = "http://localhost:1234/v1"
+    ANGR_LLM_API_KEY: Optional[str] = "lm-studio"
     ANGR_SYMBOLIC_EXECUTION_TIMEOUT: int = 300
 
     PWNBG_ENABLED: bool = True

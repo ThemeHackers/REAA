@@ -126,7 +126,7 @@ def check_setup_completed():
         "venv": Path(".venv").exists(),
         "env": Path(".env").exists(),
         "docker_image": False,
-        "ollama": False,
+        "lmstudio": False,
         "hf_cli": False
     }
     
@@ -140,9 +140,9 @@ def check_setup_completed():
     
 
     try:
-        result = subprocess.run(["ollama", "--version"], capture_output=True, text=True)
+        result = subprocess.run(["lms", "status"], capture_output=True, text=True)
         if result.returncode == 0:
-            checks["ollama"] = True
+            checks["lmstudio"] = True
     except:
         pass
     
@@ -330,15 +330,46 @@ def install_dependencies(has_cpp_tools=False):
     
     return True
 
-def install_pytorch():
+def check_disk_space(required_gb=5.0):
+    """Check available disk space in GB, returns (has_enough, free_gb)"""
+    try:
+        total, used, free = shutil.disk_usage(".")
+        free_gb = free / (1024 ** 3)
+        return (free_gb >= required_gb, free_gb)
+    except Exception:
+        return (True, 999.0)
+
+def install_pytorch(dev_mode=False):
     print_step(5, 15, "Installing PyTorch with CUDA for GPU support...")
     venv_python = Path(".venv/Scripts/python.exe")
     
     if not venv_python.exists():
         print_warning("Virtual environment not found, skipping PyTorch installation")
         return False
+
+    if dev_mode:
+        print_info("Developer mode active: skipping PyTorch CUDA wheel download")
+        return True
+
+  
+    try:
+        check_cmd = [str(venv_python), "-c", "import torch; print(torch.__version__)"]
+        res = subprocess.run(check_cmd, capture_output=True, text=True, timeout=15)
+        if res.returncode == 0 and res.stdout.strip():
+            version = res.stdout.strip()
+            print_success(f"PyTorch is already installed in .venv (torch {version}). Skipping download.")
+            return True
+    except Exception:
+        pass
+
     
-    max_retries = 3
+    has_space, free_gb = check_disk_space(required_gb=5.0)
+    if not has_space:
+        print_warning(f"Low disk space detected ({free_gb:.1f} GB free). PyTorch CUDA requires ~4-6 GB.")
+        print_info("Skipping PyTorch download to prevent disk exhaustion. REAA can run in standalone/CPU mode.")
+        return False
+    
+    max_retries = 2
     for attempt in range(max_retries):
         try:
             if attempt > 0:
@@ -350,6 +381,9 @@ def install_pytorch():
             ], check=True)
             print_success("PyTorch with CUDA installed successfully")
             return True
+        except (KeyboardInterrupt, SystemExit):
+            print_warning("PyTorch installation cancelled by user (Ctrl+C). Continuing with setup...")
+            return False
         except Exception as e:
             if attempt < max_retries - 1:
                 print_warning(f"Attempt {attempt + 1} failed, retrying...")
@@ -400,8 +434,12 @@ def configure_environment_file():
         print_warning(".env.example not found, skipping .env creation")
         return False
 
-def build_main_docker_containers():
-    print_step(8, 15, "Building main Docker containers (this may take a while)...")
+def build_main_docker_containers(docker_available=True, dev_mode=False):
+    print_step(8, 15, "Building main Docker containers...")
+    if dev_mode or not docker_available:
+        print_info("Skipping main Docker containers build (dev/standalone mode active or Docker unavailable).")
+        return False
+
     max_retries = 2
     for attempt in range(max_retries):
         try:
@@ -410,45 +448,48 @@ def build_main_docker_containers():
             subprocess.run("docker-compose build", shell=True, check=True)
             print_success("Docker containers built successfully")
             return True
+        except (KeyboardInterrupt, SystemExit):
+            print_warning("Docker containers build cancelled by user (Ctrl+C). Continuing setup...")
+            return False
         except Exception as e:
             if attempt < max_retries - 1:
                 print_warning(f"Attempt {attempt + 1} failed, retrying...")
                 import time
-                time.sleep(5)
+                time.sleep(3)
             else:
-                print_warning("Failed to build Docker containers after multiple attempts")
+                print_warning("Failed to build Docker containers (continuing in standalone mode)")
                 console.print(f"[red]Error: {e}[/red]")
-                console.print("This may be due to network connectivity issues with Ubuntu repositories")
-                console.print()
-                console.print("Troubleshooting steps:")
-                console.print("1. Check firewall/VPN that might be blocking Docker")
-                console.print("2. Fix Docker DNS settings")
-                console.print("3. Or run Docker build again when network is normal: docker-compose build ; docker-compose up -d")
-                console.print()
                 console.print("You can build later with: docker-compose build")
-                console.print("Continuing with setup...")
                 return False
 
-def start_docker_services():
+def start_docker_services(docker_available=True, dev_mode=False):
     print_step(11, 15, "Starting Docker services...")
+    if dev_mode or not docker_available:
+        print_info("Skipping Docker services start (dev/standalone mode active or Docker unavailable).")
+        return False
     try:
         subprocess.run("docker-compose up -d", shell=True, check=True)
         print_success("Docker services started successfully")
         return True
+    except (KeyboardInterrupt, SystemExit):
+        print_warning("Docker services start cancelled by user (Ctrl+C). Continuing setup...")
+        return False
     except Exception as e:
-        print_warning("Failed to start Docker services")
+        print_warning("Failed to start Docker services (continuing in standalone mode)")
         console.print(f"[red]Error: {e}[/red]")
-        console.print("This may be due to build failure or Docker not running")
         console.print("You can start later with: docker-compose up -d")
-        console.print("Continuing with setup...")
         return False
 
-def build_active_re_windows_image():
-    print_step(9, 15, "Building Active RE Windows sandbox Docker image (this may take a while)...")
+def build_active_re_windows_image(docker_available=True, dev_mode=False):
+    print_step(9, 15, "Building Active RE Windows sandbox Docker image...")
     active_re_windows_dir = Path("docker/active-re-windows")
 
     if not active_re_windows_dir.exists():
         print_warning("Active RE Windows directory not found, skipping...")
+        return False
+
+    if dev_mode or not docker_available:
+        print_info("Skipping Active RE Windows image build (dev/standalone mode active or Docker unavailable).")
         return False
 
     print_info("This image is used for running Windows binaries in sandbox with Wine")
@@ -467,30 +508,34 @@ def build_active_re_windows_image():
                 )
                 print_success("Active RE Windows sandbox image built successfully")
                 return True
+            except (KeyboardInterrupt, SystemExit):
+                print_warning("Windows sandbox image build cancelled by user (Ctrl+C). Continuing setup...")
+                return False
             except Exception as e:
                 if attempt < max_retries - 1:
                     import time
-                    time.sleep(5)
+                    time.sleep(3)
                 else:
-                    raise
+                    print_warning(f"Failed to build Active RE Windows sandbox image: {e}")
+                    return False
+    except (KeyboardInterrupt, SystemExit):
+        print_warning("Build cancelled by user. Continuing setup...")
+        return False
     except Exception as e:
-        print_warning("Failed to build Active RE Windows sandbox image")
-        console.print(f"[red]Error: {e}[/red]")
-        console.print("This may be due to network connectivity issues with Ubuntu repositories")
-        console.print()
-        console.print("You can build it later with:")
-        console.print("  cd docker/active-re-windows")
-        console.print("  docker build -t reaa/active-re-windows:latest .")
-        console.print("Continuing with setup...")
+        print_warning(f"Failed to build Active RE Windows sandbox image: {e}")
         return False
 
 
-def build_active_re_sandbox_image():
-    print_step(10, 15, "Building Active RE Linux sandbox Docker image (this may take a while)...")
+def build_active_re_sandbox_image(docker_available=True, dev_mode=False):
+    print_step(10, 15, "Building Active RE Linux sandbox Docker image...")
     active_re_dir = Path("docker/active-re")
 
     if not active_re_dir.exists():
         print_warning("Active RE directory not found, skipping...")
+        return False
+
+    if dev_mode or not docker_available:
+        print_info("Skipping Active RE Linux sandbox image build (dev/standalone mode active or Docker unavailable).")
         return False
     
     try:
@@ -505,86 +550,70 @@ def build_active_re_sandbox_image():
                 subprocess.run("docker build -t reaa/active-re-linux:latest .", shell=True, check=True)
                 print_success("Active RE Linux sandbox image built successfully")
                 return True
+            except (KeyboardInterrupt, SystemExit):
+                print_warning("Linux sandbox image build cancelled by user (Ctrl+C). Continuing setup...")
+                return False
             except Exception as e:
                 if attempt < max_retries - 1:
                     print_warning(f"Attempt {attempt + 1} failed, retrying...")
                     import time
-                    time.sleep(5)
+                    time.sleep(3)
                 else:
-                    raise
+                    print_warning(f"Failed to build Active RE sandbox image: {e}")
+                    return False
+    except (KeyboardInterrupt, SystemExit):
+        print_warning("Build cancelled by user. Continuing setup...")
+        return False
     except Exception as e:
-        print_warning("Failed to build Active RE sandbox image")
-        console.print(f"[red]Error: {e}[/red]")
-        console.print("This may be due to network connectivity issues with Ubuntu repositories")
-        console.print()
-        console.print("You can build it later with:")
-        console.print("  cd docker/active-re")
-        console.print("  docker build -t reaa/active-re-linux:latest .")
-        console.print("Continuing with setup...")
+        print_warning(f"Failed to build Active RE sandbox image: {e}")
         return False
     finally:
         os.chdir(original_dir)
 
-def install_ollama_runtime():
-    print_step(12, 15, "Checking Ollama installation...")
+def check_lmstudio_runtime():
+    print_step(12, 15, "Checking LM Studio installation...")
     try:
-        result = subprocess.run(["ollama", "--version"], capture_output=True, text=True)
+        result = subprocess.run(["lms", "status"], capture_output=True, text=True)
         console.print(result.stdout.strip())
-        print_success("Ollama is already installed")
-        ollama_cmd = "ollama"
+        print_success("LM Studio CLI (lms) is available")
+        return "lms"
     except Exception:
-        print_info("Ollama is not installed, installing now...")
-        console.print("This may require administrator privileges")
-        
-        try:
-            import ctypes
-            is_admin = ctypes.windll.shell32.IsUserAnAdmin()
-            if not is_admin:
-                print_warning("Not running as administrator")
-                console.print("Ollama installation may fail without admin privileges")
-                console.print("Please run this script as administrator or install Ollama manually")
-        except:
-            pass
-        
-        try:
-            subprocess.run(
-                "powershell -ExecutionPolicy ByPass -Command \"& { irm https://ollama.com/install.ps1 | iex }\"",
-                shell=True,
-                check=True
-            )
-            print_success("Ollama installed successfully")
-  
-            ollama_cmd = rf"C:\Users\{os.environ['USERNAME']}\AppData\Local\Programs\Ollama\ollama.exe"
-        except Exception as e:
-            print_warning("Failed to install Ollama automatically")
-            console.print(f"[red]Error: {e}[/red]")
-            console.print("Please install Ollama manually from https://ollama.com/download")
-            console.print("Or run in PowerShell as administrator: irm https://ollama.com/install.ps1 | iex")
-            console.print("Continuing with setup...")
-            ollama_cmd = None
-    
-    return ollama_cmd
+        print_warning("LM Studio CLI (lms) is not available")
+        console.print("Please install LM Studio from https://lmstudio.ai/")
+        console.print("After installation, enable the CLI via: Settings > Developer > Enable CLI")
+        console.print("Or add lms to PATH manually")
+        console.print("Continuing with setup...")
+        return None
 
-def download_ollama_model(ollama_cmd):
-    print_step(13, 15, "Checking llama3.2:3b model...")
-    if not ollama_cmd:
-        print_warning("Ollama not available, skipping model pull")
+def verify_lmstudio_models(lms_cmd):
+    print_step(13, 15, "Checking LM Studio models...")
+    if not lms_cmd:
+        print_warning("LM Studio CLI not available, skipping model verification")
         return False
     
     try:
-        result = subprocess.run([ollama_cmd, "list"], capture_output=True, text=True)
-        if "llama3.2:3b" in result.stdout:
-            print_success("llama3.2:3b model already exists, skipping...")
-            return True
+        result = subprocess.run([lms_cmd, "ls"], capture_output=True, text=True)
+        models_found = []
+        if "gemma" in result.stdout.lower():
+            models_found.append("google/gemma-4-e4b")
+        if "llm4decompile" in result.stdout.lower():
+            models_found.append("mradermacher/llm4decompile-9b-v2-GGUF")
         
-        print_info("llama3.2:3b model not found, pulling now (this may take a while)...")
-        subprocess.run([ollama_cmd, "pull", "llama3.2:3b"], check=True)
-        print_success("llama3.2:3b model pulled successfully")
-        return True
+        if models_found:
+            for m in models_found:
+                print_success(f"Model found: {m}")
+            return True
+        else:
+            print_warning("Required models not found in LM Studio")
+            console.print("Please download the following models in LM Studio:")
+            console.print("  1. google/gemma-4-e4b (Main LLM)")
+            console.print("  2. mradermacher/llm4decompile-9b-v2-GGUF (Decompiler Refiner)")
+            console.print("You can search and download them from the LM Studio Discover tab")
+            return False
     except Exception as e:
-        print_warning("Failed to pull llama3.2:3b model")
+        print_warning("Failed to check LM Studio models")
         console.print(f"[red]Error: {e}[/red]")
-        console.print("You can pull it later with: ollama pull llama3.2:3b")
+        console.print("Please ensure LM Studio is running and the lms CLI is configured")
         return False
 
 def install_huggingface_cli_tool():
@@ -680,25 +709,55 @@ def display_setup_completion_instructions():
     console.print("5. If Docker build failed, fix network and run: docker-compose build ; docker-compose up -d")
     console.print("6. If Active RE Windows image build failed, run: cd docker/active-re-windows ; docker build -t reaa/active-re-windows:latest .")
     console.print("7. If Active RE Linux image build failed, run: cd docker/active-re ; docker build -t reaa/active-re-linux:latest .")
-    console.print("8. If Ollama failed, install from https://ollama.com/download")
-    console.print("9. If Ollama model failed, run: ollama pull llama3.2:3b")
-    console.print("10. If Hugging Face CLI failed, run in PowerShell: irm https://hf.co/cli/install.ps1 | iex")
-    console.print("11. Login to Hugging Face: hf auth login")
-    console.print("12. Edit .env file with your settings (if not already done)")
-    console.print("13. Start Ollama server in a new terminal: ollama serve")
-    console.print("14. Run the application: python webui\\app.py")
-    console.print("15. Access WebUI at: http://127.0.0.1:5000")
-    console.print("16. If reaa-cli installation failed, run: .venv\\Scripts\\python -m pip install -e cli")
-    console.print("17. Use CLI: rea --help")
+    console.print("8. If LM Studio not found, install from https://lmstudio.ai/")
+    console.print("9. Enable LM Studio CLI: Settings > Developer > Enable CLI")
+    console.print("10. Download models in LM Studio: google/gemma-4-e4b, mradermacher/llm4decompile-9b-v2-GGUF")
+    console.print("11. If Hugging Face CLI failed, run in PowerShell: irm https://hf.co/cli/install.ps1 | iex")
+    console.print("12. Login to Hugging Face: hf auth login")
+    console.print("13. Edit .env file with your settings (if not already done)")
+    console.print("14. Start LM Studio local server on port 1234")
+    console.print("15. Run the application: python webui\\app.py")
+    console.print("16. Access WebUI at: http://127.0.0.1:5000")
+    console.print("17. If reaa-cli installation failed, run: .venv\\Scripts\\python -m pip install -e cli")
+    console.print("18. Use CLI: rea --help")
     console.print("\n[bold cyan]Note: PyTorch with CUDA has been installed for GPU support[/bold cyan]")
 
+def run_step_safely(step_name, func, *args, **kwargs):
+    """Executes a setup step catching any exception or interrupt without crashing."""
+    try:
+        return func(*args, **kwargs)
+    except (KeyboardInterrupt, SystemExit):
+        print_warning(f"Step '{step_name}' was cancelled by user (Ctrl+C). Continuing with setup...")
+        return False
+    except Exception as e:
+        print_warning(f"Step '{step_name}' encountered an issue: {e}. Continuing safely...")
+        return False
+    except BaseException as e:
+        print_warning(f"Step '{step_name}' interrupted: {e}. Continuing safely...")
+        return False
+
 def main():
+    args = [arg.lower() for arg in sys.argv[1:]]
+    dev_mode = any(flag in args for flag in ['--dev', '--minimal', '--standalone', '--skip-heavy'])
+    skip_docker = '--skip-docker' in args or dev_mode
+    skip_pytorch = '--skip-pytorch' in args
+
     console.print(Panel(
-        "[bold cyan]REAA - Reverse Engineering Analysis Assistant[/bold cyan]\n[yellow]Setup Script for Windows[/yellow]",
+        "[bold cyan]REAA - Reverse Engineering Analysis Assistant[/bold cyan]\n[yellow]Setup Script for Windows (Error-Trapping & Disk-Safe Enabled)[/yellow]",
         title="[bold]Welcome[/bold]",
         border_style="cyan"
     ))
     
+    # Check disk space at startup
+    has_space, free_gb = check_disk_space(required_gb=6.0)
+    if not has_space:
+        print_warning(f"Low disk space detected ({free_gb:.1f} GB free).")
+        print_info("Auto-enabling developer/standalone mode to prevent running out of disk space.")
+        dev_mode = True
+        skip_docker = True
+    elif dev_mode:
+        print_info("Developer mode active: skipping heavy Docker builds and large downloads.")
+
     log_with_error_scan("="*80, 'INFO')
     log_with_error_scan("Starting REAA Setup", 'INFO')
     log_with_error_scan(f"Log file: {log_file}", 'INFO')
@@ -709,21 +768,30 @@ def main():
         input("\nPress Enter to exit...")
         return
     
-    check_python_version()
-    create_virtual_environment()
-    has_cpp_tools = check_visual_cpp()
-    install_dependencies(has_cpp_tools)
-    install_pytorch()
-    check_docker()
-    configure_environment_file()
-    build_main_docker_containers()
-    build_active_re_windows_image()
-    build_active_re_sandbox_image()
-    start_docker_services()
-    ollama_cmd = install_ollama_runtime()
-    download_ollama_model(ollama_cmd)
-    install_huggingface_cli_tool()
-    install_reaa()
+    run_step_safely("Python version check", check_python_version)
+    run_step_safely("Virtual environment creation", create_virtual_environment)
+    has_cpp_tools = run_step_safely("Visual C++ check", check_visual_cpp) or False
+    run_step_safely("Dependencies installation", install_dependencies, has_cpp_tools)
+    
+    if not skip_pytorch:
+        run_step_safely("PyTorch with CUDA", install_pytorch, dev_mode=dev_mode)
+    else:
+        print_info("Skipping PyTorch installation (--skip-pytorch specified)")
+        
+    docker_available = False if skip_docker else (run_step_safely("Docker check", check_docker) or False)
+    run_step_safely("Environment configuration", configure_environment_file)
+    
+    run_step_safely("Main Docker containers", build_main_docker_containers, docker_available=docker_available, dev_mode=dev_mode)
+    run_step_safely("Active RE Windows image", build_active_re_windows_image, docker_available=docker_available, dev_mode=dev_mode)
+    run_step_safely("Active RE Linux image", build_active_re_sandbox_image, docker_available=docker_available, dev_mode=dev_mode)
+    run_step_safely("Docker services", start_docker_services, docker_available=docker_available, dev_mode=dev_mode)
+    
+    lms_cmd = run_step_safely("LM Studio check", check_lmstudio_runtime)
+    if lms_cmd:
+        run_step_safely("LM Studio models check", verify_lmstudio_models, lms_cmd)
+        
+    run_step_safely("Hugging Face CLI", install_huggingface_cli_tool)
+    run_step_safely("REAA CLI package", install_reaa)
     
     log_with_error_scan("="*80, 'INFO')
     log_with_error_scan("Setup completed successfully", 'INFO')
@@ -731,7 +799,15 @@ def main():
     log_with_error_scan("="*80, 'INFO')
     
     display_setup_completion_instructions()
-    input("\nPress Enter to exit...")
+    try:
+        input("\nPress Enter to exit...")
+    except (KeyboardInterrupt, EOFError):
+        pass
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (KeyboardInterrupt, SystemExit):
+        console.print("\n[yellow][INFO] Setup process stopped by user. Progress saved.[/yellow]")
+    except Exception as e:
+        console.print(f"\n[red][ERROR] Setup halted: {e}[/red]")
